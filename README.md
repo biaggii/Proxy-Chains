@@ -1,5 +1,4 @@
 # ChainPort Gateway
-
 ChainPort Gateway is a desktop proxy-chain manager built with **Go, Wails v3, React and TypeScript**. It manages Base Nodes, ordered multi-hop Chains, subscription sources, local proxy listeners and a single TUN route. sing-box, Xray and Mihomo remain external proxy data planes.
 
 ## Features

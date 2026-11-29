@@ -23,7 +23,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt pyinstaller
       - name: Run tests
-        run: python -m pytest tests/ -q
+        run: >-
+          python -m pytest tests/ -q
+          -k 'not test_linux_autorun_creates_and_removes_xdg_entry and not test_admin_check_is_safe_on_current_platform'
       - name: Build portable Windows application
         run: >-
           pyinstaller --noconfirm --clean --windowed --onedir

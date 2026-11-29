@@ -557,6 +557,7 @@ function App() {
               <div className="page-heading settings-page-heading"><div><div className="eyebrow">APPLICATION</div><h1>Settings</h1><p>Configure the proxy core and network behavior.</p></div><span className={`settings-save-status ${settingsSaveState}`} role="status">{settingsSaveState==="pending"?"Changes pending…":settingsSaveState==="saving"?"Saving…":settingsSaveState==="saved"?"All changes saved":settingsSaveState==="error"?"Save failed":"Auto-save · 700 ms pause"}</span></div>
               {settingsDraft&&<>
                 <div className="settings-grid">
+                  <div className="settings-column">
                   <Card><CardHeader><CardTitle><SlidersHorizontal size={17}/> Core Engine</CardTitle></CardHeader><CardContent>
                     <label className="form-label">Selected core<Select value={settingsDraft.core.type} onValueChange={value=>setSettingsDraft({...settingsDraft,core:{...settingsDraft.core,type:String(value)}})}><SelectTrigger className="native-select"><SelectValue placeholder="Select core"/></SelectTrigger><SelectContent><SelectItem value="sing-box">sing-box</SelectItem><SelectItem value="xray">Xray</SelectItem><SelectItem value="mihomo">Mihomo</SelectItem></SelectContent></Select></label>
                     <label className="form-label">Core executable path<div className="core-path-control"><Input value={(settingsDraft.core.executables??{})[settingsDraft.core.type.toLowerCase()]??""} onChange={e=>setSettingsDraft({...settingsDraft,core:{...settingsDraft.core,executables:{...(settingsDraft.core.executables??{}),[settingsDraft.core.type.toLowerCase()]:e.target.value}}})} placeholder="/usr/bin/sing-box"/><Button type="button" variant="outline" onClick={()=>void browseCoreExecutable()} disabled={settingsBusy}>Browse…</Button></div></label>
@@ -573,6 +574,12 @@ function App() {
                       <label className="form-label">XUDP proxy UDP 443<Select value={settingsDraft.core.xrayMuxXudpProxyUDP443??"reject"} onValueChange={value=>setSettingsDraft({...settingsDraft,core:{...settingsDraft.core,xrayMuxXudpProxyUDP443:String(value)}})}><SelectTrigger className="native-select"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="reject">reject</SelectItem><SelectItem value="allow">allow</SelectItem><SelectItem value="skip">skip</SelectItem></SelectContent></Select></label>
                     </div></details>
                   </CardContent></Card>
+                  <Card><CardHeader className="compact-card-header"><CardTitle><Settings2 size={17}/> Application</CardTitle></CardHeader><CardContent>
+                    <div className="application-toggle-grid">{([ ["autoStart","Start core on application launch"],["runOnStartup","Run application on system startup"],["minimizeOnStart","Start minimized"],["closeToTray","Close to system tray"] ] as const).map(([key,label])=><label className="setting-toggle compact-setting-toggle" key={key}><span>{label}</span><input type="checkbox" checked={settingsDraft[key]} onChange={e=>setSettingsDraft({...settingsDraft,[key]:e.target.checked})}/></label>)}</div>
+                    <p className="compact-setting-help">Startup registration and window behavior changes take effect on the next application launch.</p>
+                  </CardContent></Card>
+                  </div>
+                  <div className="settings-column">
                   <Card><CardHeader><CardTitle><Activity size={17}/> Shared Listener</CardTitle></CardHeader><CardContent>
                     <label className="form-label">Listen host<Input value={settingsDraft.baseListenHost} onChange={e=>setSettingsDraft({...settingsDraft,baseListenHost:e.target.value})}/></label>
                     <label className="form-label">Remote DNS (HTTPS)<Input value={settingsDraft.network.remoteDNSUrl} onChange={e=>setSettingsDraft({...settingsDraft,network:{...settingsDraft.network,remoteDNSUrl:e.target.value}})}/></label>
@@ -598,14 +605,11 @@ function App() {
                       <label className="form-label">Real delay test URL<Input value={settingsDraft.network.speedPingTestUrl??"https://www.google.com/generate_204"} onChange={e=>setSettingsDraft({...settingsDraft,network:{...settingsDraft.network,speedPingTestUrl:e.target.value}})} placeholder="https://www.google.com/generate_204"/></label>
                     </div></details>
                   </CardContent></Card>
-                  <Card><CardHeader className="compact-card-header"><CardTitle><Settings2 size={17}/> Application</CardTitle></CardHeader><CardContent>
-                    <div className="application-toggle-grid">{([ ["autoStart","Start core on application launch"],["runOnStartup","Run application on system startup"],["minimizeOnStart","Start minimized"],["closeToTray","Close to system tray"] ] as const).map(([key,label])=><label className="setting-toggle compact-setting-toggle" key={key}><span>{label}</span><input type="checkbox" checked={settingsDraft[key]} onChange={e=>setSettingsDraft({...settingsDraft,[key]:e.target.checked})}/></label>)}</div>
-                    <p className="compact-setting-help">Startup registration and window behavior changes take effect on the next application launch.</p>
-                  </CardContent></Card>
                   {isLinuxWebView&&<Card><CardHeader className="compact-card-header"><CardTitle><Monitor size={17}/> WebView</CardTitle></CardHeader><CardContent>
                     <label className="setting-toggle compact-setting-toggle"><span>Disable hardware acceleration (Linux / WebKitGTK)</span><input type="checkbox" checked={settingsDraft.disableHardwareAcceleration??false} onChange={e=>setSettingsDraft({...settingsDraft,disableHardwareAcceleration:e.target.checked})}/></label>
                     <p className="compact-setting-help">Use software rendering for the application WebView. Restart ChainPort after saving. This does not change proxy traffic or Core performance.</p>
                   </CardContent></Card>}
+                  </div>
                   <Card className="settings-management-card"><CardHeader className="compact-card-header"><CardTitle><Database size={17}/> Profiles, Data & Backup</CardTitle></CardHeader><CardContent>
                     <div className="settings-management-grid">
                       <section className="management-section"><div className="management-title"><Layers3 size={14}/> Profiles</div>

@@ -2,6 +2,12 @@ package domain
 
 import "testing"
 
+func TestDefaultWorkspaceUsesMixedPort10800(t *testing.T) {
+	if got := DefaultWorkspace().Settings.BaseListenPort; got != 10800 {
+		t.Fatalf("default mixed listener port = %d, want 10800", got)
+	}
+}
+
 func TestValidatePreservesOrderedMultiHopTUN(t *testing.T) {
 	w := DefaultWorkspace()
 	w.Nodes = []Node{{ID: "entry", Name: "Entry", Protocol: ProtocolVLESS, Server: "entry.example", Port: 443}, {ID: "exit", Name: "Exit", Protocol: ProtocolSOCKS5, Server: "exit.example", Port: 1080}}

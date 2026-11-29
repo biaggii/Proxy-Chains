@@ -54,6 +54,15 @@ func NewSupervisor(onEvent func(Event)) *Supervisor {
 	return &Supervisor{snapshot: Snapshot{Status: StatusStopped}, onEvent: onEvent, maxLogs: 2000}
 }
 
+// NewCommandContext creates a child process with the platform's background
+// process settings. On Windows this prevents proxy cores from opening their
+// own console windows while stdout/stderr remain available to ChainPort.
+func NewCommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	configureProcess(cmd)
+	return cmd
+}
+
 func (s *Supervisor) Snapshot() Snapshot { s.mu.RLock(); defer s.mu.RUnlock(); return s.snapshot }
 func (s *Supervisor) Logs() []string {
 	s.mu.RLock()
@@ -86,8 +95,7 @@ func (s *Supervisor) Start(parent context.Context, command []string, secrets []s
 		return errors.New("a core process is already running")
 	}
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	configureProcess(cmd)
+	cmd := NewCommandContext(ctx, command[0], command[1:]...)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
@@ -201,7 +209,7 @@ func (s *Supervisor) RunCheck(ctx context.Context, command []string, secrets []s
 	s.mu.Unlock()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(checkCtx, command[0], command[1:]...)
+	cmd := NewCommandContext(checkCtx, command[0], command[1:]...)
 	output, err := cmd.CombinedOutput()
 	clean := s.redact(string(output))
 	if err != nil {

@@ -77,6 +77,29 @@ func TestCreateNodePersistsWithoutPlaintextCredentials(t *testing.T) {
 	}
 }
 
+func TestSetMixedListenerPortPersistsOnlyPortAndPreservesOtherSettings(t *testing.T) {
+	workspace := domain.DefaultWorkspace()
+	workspace.Settings.Network.BootstrapDNS = "8.8.8.8"
+	store := &memoryStore{workspace: workspace}
+	service, err := NewWorkspaceServiceWithStore(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := service.SetMixedListenerPort(10880)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Settings.BaseListenPort != 10880 {
+		t.Fatalf("mixed listener port was not updated: %d", updated.Settings.BaseListenPort)
+	}
+	if updated.Settings.Network.BootstrapDNS != "8.8.8.8" {
+		t.Fatalf("updating the port overwrote another setting: %q", updated.Settings.Network.BootstrapDNS)
+	}
+	if _, err := service.SetMixedListenerPort(0); err == nil {
+		t.Fatal("expected port zero to be rejected")
+	}
+}
+
 func TestCreateHTTPSNodeStoresHTTPProtocolWithTLS(t *testing.T) {
 	store := &memoryStore{workspace: domain.DefaultWorkspace()}
 	service, err := NewWorkspaceServiceWithStore(context.Background(), store)

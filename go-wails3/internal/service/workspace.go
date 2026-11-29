@@ -405,6 +405,25 @@ func (s *WorkspaceService) UpdateSettings(settings domain.Settings) (domain.Work
 	return result, err
 }
 
+// SetMixedListenerPort updates only the shared listener port so a delayed
+// port-save cannot overwrite other Settings fields edited at the same time.
+func (s *WorkspaceService) SetMixedListenerPort(port uint16) (domain.Workspace, error) {
+	if port == 0 {
+		return domain.Workspace{}, errors.New("mixed listener port must be between 1 and 65535")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.supervisor != nil && s.supervisor.Snapshot().Status == runtimecore.StatusRunning {
+		return domain.Workspace{}, errors.New("stop the core before changing the mixed listener port")
+	}
+	candidate := cloneWorkspace(s.state)
+	candidate.Settings.BaseListenPort = port
+	if err := candidate.Validate(); err != nil {
+		return domain.Workspace{}, err
+	}
+	return s.commit(candidate)
+}
+
 func (s *WorkspaceService) SetCoreExecutable(coreName, path string) (domain.Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -594,7 +613,7 @@ func (s *WorkspaceService) StartCore() (startErr error) {
 	s.supervisor.AppendLog("Core executable: " + executable)
 	versionArgs := coreVersionArgs(coreName, executable)
 	versionCtx, versionCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	versionOutput, versionErr := exec.CommandContext(versionCtx, versionArgs[0], versionArgs[1:]...).CombinedOutput()
+	versionOutput, versionErr := runtimecore.NewCommandContext(versionCtx, versionArgs[0], versionArgs[1:]...).CombinedOutput()
 	versionCancel()
 	if versionErr != nil {
 		s.supervisor.AppendLog("Core version probe failed: " + versionErr.Error())

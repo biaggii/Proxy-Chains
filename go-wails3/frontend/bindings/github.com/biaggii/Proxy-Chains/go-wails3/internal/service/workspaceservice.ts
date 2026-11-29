@@ -199,6 +199,14 @@ export function SetCoreExecutable(coreName: string, path: string): $CancellableP
     return $Call.ByID(1863119164, coreName, path);
 }
 
+/**
+ * SetMixedListenerPort updates only the shared listener port so a delayed
+ * port-save cannot overwrite other Settings fields edited at the same time.
+ */
+export function SetMixedListenerPort(port: number): $CancellablePromise<domain$0.Workspace> {
+    return $Call.ByID(2747368141, port);
+}
+
 export function SetSubscriptionEnabled(id: string, enabled: boolean): $CancellablePromise<domain$0.Workspace> {
     return $Call.ByID(1203411391, id, enabled);
 }

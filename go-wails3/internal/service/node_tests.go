@@ -447,13 +447,13 @@ func testNodesRealDelayBatch(parent context.Context, workspace domain.Workspace,
 		return nil, err
 	}
 	checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
-	check := exec.CommandContext(checkCtx, checkCommand[0], checkCommand[1:]...)
+	check := runtimecore.NewCommandContext(checkCtx, checkCommand[0], checkCommand[1:]...)
 	output, checkErr := check.CombinedOutput()
 	checkCancel()
 	if checkErr != nil {
 		return nil, &nodeTestBatchRetryError{err: fmt.Errorf("temporary core config validation failed: %s", strings.TrimSpace(string(output)))}
 	}
-	command := exec.CommandContext(ctx, startCommand[0], startCommand[1:]...)
+	command := runtimecore.NewCommandContext(ctx, startCommand[0], startCommand[1:]...)
 	if err := command.Start(); err != nil {
 		return nil, &nodeTestBatchRetryError{err: fmt.Errorf("start temporary core: %w", err)}
 	}

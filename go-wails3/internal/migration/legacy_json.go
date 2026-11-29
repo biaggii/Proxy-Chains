@@ -63,7 +63,7 @@ func ImportLegacyState(ctx context.Context, data []byte, secrets security.Secret
 		workspace.Settings.BaseListenHost = "127.0.0.1"
 		report.Warnings = append(report.Warnings, "Reset the legacy Base listener to loopback because LAN access was disabled.")
 	}
-	basePort := defaultInt(intField(legacy, "base_node_listen_port"), 10808)
+	basePort := defaultInt(intField(legacy, "base_node_listen_port"), 10800)
 	if basePort < 1 || basePort > 65535 {
 		return workspace, report, fmt.Errorf("legacy Base listener port %d is outside 1–65535", basePort)
 	}

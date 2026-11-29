@@ -117,7 +117,3 @@ Workspace data is stored locally. Credentials are kept in the operating system c
 
 - [Issues and bug reports](https://github.com/biaggii/Proxy-Chains/issues)
 - [Releases](https://github.com/biaggii/Proxy-Chains/releases)
-
-## Legacy Python edition
-
-The previous Python/PySide6 source is preserved on the [`backup/main-before-go-wails3-20261119` branch](https://github.com/biaggii/Proxy-Chains/tree/backup/main-before-go-wails3-20261119). New development takes place in the Go + Wails application.

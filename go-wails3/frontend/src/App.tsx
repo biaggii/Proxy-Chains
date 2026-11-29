@@ -57,6 +57,7 @@ function App() {
   const settingsSaveTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const settingsSaveInFlight=useRef(false);
   const pendingSettingsSave=useRef<Workspace["settings"]|null>(null);
+  const drainSettingsSave=useRef<() => void>(()=>undefined);
   const lastSyncedSettings=useRef<string|null>(null);
   const [profileState,setProfileState]=useState<ProfileState|null>(null);
   const [selectedProfileID,setSelectedProfileID]=useState("");
@@ -100,6 +101,38 @@ function App() {
     if(lastSyncedSettings.current===null||currentDraft===lastSyncedSettings.current)setSettingsDraft(structuredClone(workspace.settings));
     lastSyncedSettings.current=incoming;
   },[workspace?.settings]);
+  drainSettingsSave.current=()=>{
+    if(settingsSaveInFlight.current||!pendingSettingsSave.current)return;
+    settingsSaveInFlight.current=true;
+    setSettingsBusy(true);
+    setSettingsSaveState("saving");
+    void (async()=>{
+      let saveFailed=false;
+      try{
+        while(pendingSettingsSave.current){
+          const target=pendingSettingsSave.current;
+          pendingSettingsSave.current=null;
+          try{
+            const next=await WorkspaceService.UpdateSettings(target);
+            setWorkspace(current=>current?{...current,settings:next.settings}:next);
+            setActionError(null);
+          }catch(error){
+            saveFailed=true;
+            setActionError(error instanceof Error?error.message:String(error));
+            if(!pendingSettingsSave.current)break;
+          }
+        }
+      }finally{
+        settingsSaveInFlight.current=false;
+        setSettingsBusy(false);
+        if(pendingSettingsSave.current){
+          drainSettingsSave.current();
+        }else{
+          setSettingsSaveState(saveFailed?"error":"saved");
+        }
+      }
+    })();
+  };
   useEffect(()=>{
     if(!workspace||!settingsDraft)return;
     const snapshot=structuredClone(settingsDraft);
@@ -108,32 +141,7 @@ function App() {
     setSettingsSaveState("pending");
     settingsSaveTimer.current=setTimeout(()=>{
       pendingSettingsSave.current=snapshot;
-      if(settingsSaveInFlight.current)return;
-      void (async()=>{
-        settingsSaveInFlight.current=true;
-        setSettingsBusy(true);
-        setSettingsSaveState("saving");
-        let saveFailed=false;
-        try{
-          while(pendingSettingsSave.current){
-            const target=pendingSettingsSave.current;
-            pendingSettingsSave.current=null;
-            try{
-              const next=await WorkspaceService.UpdateSettings(target);
-              setWorkspace(current=>current?{...current,settings:next.settings}:next);
-              setActionError(null);
-            }catch(error){
-              saveFailed=true;
-              setActionError(error instanceof Error?error.message:String(error));
-              if(!pendingSettingsSave.current)break;
-            }
-          }
-          setSettingsSaveState(saveFailed?"error":"saved");
-        }finally{
-          settingsSaveInFlight.current=false;
-          setSettingsBusy(false);
-        }
-      })();
+      drainSettingsSave.current();
     },700);
     return ()=>{if(settingsSaveTimer.current)clearTimeout(settingsSaveTimer.current)};
   },[settingsDraft,workspace?.settings]);
@@ -473,7 +481,7 @@ function App() {
           <Button variant="outline" size="sm" onClick={() => { setLogsOpen(true); WorkspaceService.GetRuntimeLogs().then((logs)=>setRuntimeLogs(logs??[])).catch(() => undefined); }}><FileText size={15} /> Logs</Button>
           <div className="tun-summary"><Shield size={15} /> <span>TUN: {tunLabel}</span></div>
           <Button variant={workspace?.tun.enabled ? "default" : "outline"} size="sm" disabled={!workspace || workspace.tun.kind === "none"} onClick={() => void toggleTUN()} title="Enable or disable native TUN routing on the next core start">TUN CONFIG {workspace?.tun.enabled ? "ON" : "OFF"}</Button>
-          <Button size="sm" disabled={runtimeBusy || runtimeStatus.status === "stopping"} onClick={() => void toggleCore()}>{runtimeBusy ? "Please wait…" : runtimeStatus.status === "running" ? "Stop" : "Start"}</Button>
+          <Button size="sm" disabled={runtimeBusy || runtimeStatus.status === "stopping" || settingsBusy || settingsSaveState === "pending" || settingsSaveState === "saving" || settingsSaveState === "error"} title={settingsSaveState === "error" ? "Settings failed to save. Change a setting to retry before starting the core." : settingsSaveState === "pending" || settingsSaveState === "saving" ? "Wait for settings to finish saving before starting the core." : undefined} onClick={() => void toggleCore()}>{runtimeBusy ? "Please wait…" : settingsBusy || settingsSaveState === "pending" || settingsSaveState === "saving" ? "Saving settings…" : runtimeStatus.status === "running" ? "Stop" : "Start"}</Button>
         </div>
       </header>
 

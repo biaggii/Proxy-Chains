@@ -167,3 +167,7 @@ See [the developer handover](docs/HANDOVER.md) for the current entry point and [
 ## License
 
 MIT
+
+## Legacy Python edition
+
+The Python/PySide6 edition is preserved on the `legacy/python` branch at the final Python baseline. It is no longer the actively developed application. Tagged releases (`python-legacy-v*`) build portable Windows and Linux packages with GitHub Actions. The external sing-box, Xray or Mihomo core binary is not bundled; users must install and select a compatible core separately.

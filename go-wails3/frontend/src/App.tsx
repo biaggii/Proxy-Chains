@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { Events } from "@wailsio/runtime";
+import { Clipboard, Events } from "@wailsio/runtime";
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Check, CircleHelp, Copy, FileText, FolderInput, Layers3, Network, Pencil, Search, Settings2, Shield, ShieldCheck, SlidersHorizontal, Waypoints, Rss, Plus, Trash2, Edit3, Database, FolderOpen, Download, Upload, KeyRound, Monitor } from "lucide-react";
 import { WorkspaceService } from "../bindings/github.com/biaggii/Proxy-Chains/go-wails3/internal/service";
 import { Protocol } from "../bindings/github.com/biaggii/Proxy-Chains/go-wails3/internal/domain";
@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 function App() {
+  const isLinuxWebView = typeof navigator !== "undefined" && /linux/i.test(`${navigator.platform} ${navigator.userAgent}`);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState("nodes");
@@ -209,6 +210,12 @@ function App() {
       const tag=target?.tagName?.toLowerCase();
       const editing=tag==="input"||tag==="textarea"||tag==="select"||Boolean(target?.isContentEditable);
       if(editing)return;
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="c"&&selectedNodeIDs.size){
+        event.preventDefault();void copyShareLinks([...selectedNodeIDs]);return;
+      }
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="v"){
+        event.preventDefault();void pasteShareLinks();return;
+      }
       if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="a"){
         event.preventDefault();setSelectedNodeIDs(new Set(visibleNodes.map(node=>node.id)));selectionAnchor.current=visibleNodes[0]?.id??null;return;
       }
@@ -302,6 +309,37 @@ function App() {
   const runNodeTest=async(type:"tcp-ping"|"real-delay",nodeIDs:string[])=>{
     const ids=[...new Set(nodeIDs)];if(!ids.length)return;setContextMenu(null);
     try{if(type==="tcp-ping")await WorkspaceService.TestNodesTCPPing(ids);else await WorkspaceService.TestNodesRealDelay(ids);setActionError(null)}
+    catch(error){setActionError(error instanceof Error?error.message:String(error))}
+  };
+
+  const copyShareLinks=async(nodeIDs:string[])=>{
+    try{
+      const uniqueIDs=[...new Set(nodeIDs)];
+      const links=await WorkspaceService.ExportShareLinks(uniqueIDs);
+      await Clipboard.SetText(links);
+      setImportMessage(`Copied ${uniqueIDs.length} share link${uniqueIDs.length===1?"":"s"} to clipboard.`);
+      setActionError(null);
+      setContextMenu(null);
+    }catch(error){setActionError(error instanceof Error?error.message:String(error))}
+  };
+
+  const importShareLinksFromText=async(text:string)=>{
+    if(!/(?:vmess|vless|trojan|ss|socks5?|https?):\/\//i.test(text)){
+      setActionError("Clipboard does not contain a supported proxy share link.");
+      return;
+    }
+    try{
+      const result=await WorkspaceService.ImportShareLinks(text);
+      const errors=result.errors??[];
+      setWorkspace(result.workspace);
+      setSelectedGroup("all");
+      setImportMessage(`Imported ${result.imported} Base Node${result.imported===1?"":"s"} from clipboard.${errors.length?` Skipped ${errors.length} invalid line(s).`:""}`);
+      setActionError(errors.length?errors.join("\n"):null);
+    }catch(error){setActionError(error instanceof Error?error.message:String(error))}
+  };
+
+  const pasteShareLinks=async()=>{
+    try{await importShareLinksFromText(await Clipboard.Text())}
     catch(error){setActionError(error instanceof Error?error.message:String(error))}
   };
 
@@ -503,7 +541,7 @@ function App() {
                 <div className="page-heading nodes-page-heading"><div><div className="eyebrow">ROUTING WORKSPACE</div><h1>Node Groups</h1><p>Manage imported proxy nodes and reusable multi-hop chains.</p></div><div className="nodes-heading-actions"><div className="heading-metrics"><span><strong>{nodes.length}</strong> Base Nodes</span><span><strong>{chains.length}</strong> Chains</span></div><TabsList className="tabs-list"><TabsTrigger value="base" className="tab-trigger"><Network size={15} /> Base</TabsTrigger><TabsTrigger value="chain" className="tab-trigger"><Layers3 size={15} /> Chain</TabsTrigger></TabsList></div></div>
                 <TabsContent value="base" className="tab-panel">
                   <div className="panel-heading"><div className="panel-heading-copy"><h2>Base Nodes</h2><p>Single-hop endpoints from manual entries and subscription sources.</p></div><div className="panel-tools"><div className="search-wrap"><Search size={15} /><Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter nodes…" /></div><label className="mixed-port-control"><span>Mixed</span><Input aria-label="Mixed listener port" type="number" min={1} max={65535} value={mixedPortDraft} disabled={runtimeStatus.status!=="stopped"&&runtimeStatus.status!=="failed"} onChange={event=>{const value=event.target.value;setMixedPortDraft(value);setMixedPortSaving(true);if(mixedPortSaveTimer.current)clearTimeout(mixedPortSaveTimer.current);mixedPortSaveTimer.current=setTimeout(()=>void saveMixedPort(value),500)}} onBlur={event=>{if(mixedPortSaveTimer.current)clearTimeout(mixedPortSaveTimer.current);void saveMixedPort(event.currentTarget.value)}} onKeyDown={event=>{if(event.key==="Enter")event.currentTarget.blur()}}/></label>{nodes.length===0&&subscriptions.length===0&&<Button variant="outline" onClick={()=>void importLegacyState()}>Import Legacy State</Button>}<Button variant="outline" onClick={()=>setSubscriptionManagerOpen(true)}><Rss size={14}/> Subscriptions</Button></div></div>
-                  <div className="node-group-bar" role="tablist" aria-label="Node groups"><div className="node-group-chips">{nodeGroups.map(group=><button key={group.id} className={`group-chip ${selectedGroup===group.id?"active":""}`} onClick={()=>setSelectedGroup(group.id)} onContextMenu={event=>{const customGroup=(workspace?.groups??[]).find(item=>item.id===group.id);const subscription=(workspace?.subscriptions??[]).find(item=>item.id===group.id);const isCustoms=group.id==="customs";const isAll=group.id==="all";if(!customGroup&&!subscription&&!isCustoms&&!isAll)return;event.preventDefault();event.stopPropagation();setContextMenu({kind:"group",group:{kind:isAll?"all":isCustoms?"customs":customGroup?"custom":"subscription",id:group.id,name:group.label},x:Math.max(8,Math.min(event.clientX,window.innerWidth-230)),y:Math.max(8,Math.min(event.clientY,window.innerHeight-170))})}} role="tab" aria-selected={selectedGroup===group.id}>{group.label}<span>{group.count}</span></button>)}</div><div className="node-list-actions">{selectedNodeIDs.size>0&&<><span className="selection-count">{selectedNodeIDs.size} selected</span><Button size="sm" variant="ghost" onClick={()=>{setSelectedNodeIDs(new Set());selectionAnchor.current=null}}>Clear</Button><Button size="sm" variant="destructive" onClick={()=>void deleteSelectedNodes([...selectedNodeIDs])}><Trash2 size={13}/> Delete</Button></>}{selectedNodeIDs.size===0&&<span className="selection-help">Ctrl/⌘ select · Shift range · Ctrl+A all · Del delete</span>}<Button size="sm" variant="outline" onClick={()=>setGroupManagerOpen(true)}><Plus size={14}/> Create Group</Button></div></div>
+                  <div className="node-group-bar" role="tablist" aria-label="Node groups"><div className="node-group-chips">{nodeGroups.map(group=><button key={group.id} className={`group-chip ${selectedGroup===group.id?"active":""}`} onClick={()=>setSelectedGroup(group.id)} onContextMenu={event=>{const customGroup=(workspace?.groups??[]).find(item=>item.id===group.id);const subscription=(workspace?.subscriptions??[]).find(item=>item.id===group.id);const isCustoms=group.id==="customs";const isAll=group.id==="all";if(!customGroup&&!subscription&&!isCustoms&&!isAll)return;event.preventDefault();event.stopPropagation();setContextMenu({kind:"group",group:{kind:isAll?"all":isCustoms?"customs":customGroup?"custom":"subscription",id:group.id,name:group.label},x:Math.max(8,Math.min(event.clientX,window.innerWidth-230)),y:Math.max(8,Math.min(event.clientY,window.innerHeight-170))})}} role="tab" aria-selected={selectedGroup===group.id}>{group.label}<span>{group.count}</span></button>)}</div><div className="node-list-actions">{selectedNodeIDs.size>0&&<><span className="selection-count">{selectedNodeIDs.size} selected</span><Button size="sm" variant="ghost" onClick={()=>{setSelectedNodeIDs(new Set());selectionAnchor.current=null}}>Clear</Button><Button size="sm" variant="destructive" onClick={()=>void deleteSelectedNodes([...selectedNodeIDs])}><Trash2 size={13}/> Delete</Button></>}{selectedNodeIDs.size===0&&<span className="selection-help">Ctrl/⌘ select · Shift range · Ctrl+A all · Del delete · Ctrl+V paste</span>}<Button size="sm" variant="outline" onClick={()=>setGroupManagerOpen(true)}><Plus size={14}/> Create Group</Button><Button size="sm" variant="outline" onClick={()=>void pasteShareLinks()}><Upload size={13}/> Paste links</Button></div></div>
                   {loadError ? <div className="error-panel">Could not load workspace: {loadError}</div> : <Card className="table-card node-list-card"><CardContent className="table-content"><Table className="data-table node-list-table"><TableHeader><TableRow><TableHead>TYPE</TableHead><TableHead>REMARKS</TableHead><TableHead>ADDRESS</TableHead><TableHead>PORT</TableHead><TableHead>TRANSPORT</TableHead><TableHead>TLS</TableHead><TableHead>{sortHeader("TCP PING","tcpPing")}</TableHead><TableHead>REAL DELAY</TableHead><TableHead>{sortHeader("GROUP / SOURCE","group")}</TableHead><TableHead>ACTIVE</TableHead><TableHead>ACTIONS</TableHead></TableRow></TableHeader><TableBody>{visibleNodes.map((node,index)=>{const source=subscriptions.find(item=>item.id===node.sourceId);const group=(workspace?.groups??[]).find(item=>item.id===node.groupId);const assignedSubscription=subscriptions.find(item=>item.id===node.groupId);const groupLabel=[group?.name,assignedSubscription?.name,source?.name??(node.sourceId?"Unknown source":null)].filter(Boolean).filter((value,index,array)=>array.indexOf(value)===index).join(" · ")||"Custom";const tcp=resultFor(node.id,"tcp-ping");const real=resultFor(node.id,"real-delay");const selected=selectedNodeIDs.has(node.id);return <TableRow key={node.id} data-active={workspace?.activeNodeId===node.id} data-selected={selected} aria-selected={selected} onClick={event=>selectNodeRow(node,index,event)} onDoubleClick={()=>void openNodeEditor(node)} onContextMenu={event=>{event.preventDefault();event.stopPropagation();const ids=selectedNodeIDs.has(node.id)?[...selectedNodeIDs]:[node.id];if(!selectedNodeIDs.has(node.id)){setSelectedNodeIDs(new Set([node.id]));selectionAnchor.current=node.id}setContextMenu({kind:"node",node,nodeIDs:ids,x:Math.max(8,Math.min(event.clientX,window.innerWidth-245)),y:Math.max(8,Math.min(event.clientY,window.innerHeight-430))})}} className="node-data-row"><TableCell><span className="protocol-pill">{node.protocol}</span></TableCell><TableCell className="cell-strong">{node.name}</TableCell><TableCell className="mono">{node.server}</TableCell><TableCell className="mono">{node.port}</TableCell><TableCell>{node.transport?.network||"tcp"}</TableCell><TableCell>{node.tls?.enabled?"TLS":"—"}</TableCell><TableCell className="test-result-cell" title={tcp?.error??"TCP connection test"}>{tcp?.status==="testing"?"Testing…":tcp?.status==="success"?<span className="test-success">{tcp.delayMs} ms</span>:tcp?.status==="failed"?<span className="test-failed">-1 ms</span>:tcp?.status==="cancelled"?<span className="test-failed">Cancelled</span>:"—"}</TableCell><TableCell className="test-result-cell" title={real?.error??"HTTP request through this proxy"}>{real?.status==="testing"?"Testing…":real?.status==="success"?<span className="test-success">{real.delayMs} ms</span>:real?.status==="failed"?<span className="test-failed">-1 ms</span>:real?.status==="cancelled"?<span className="test-failed">Cancelled</span>:"—"}</TableCell><TableCell>{groupLabel}</TableCell><TableCell>{workspace?.activeNodeId===node.id?<span className="active-node-pill"><Check size={12}/> Active</span>:"—"}</TableCell><TableCell><div className="row-actions"><Button size="icon-sm" variant="ghost" title="Edit node" aria-label={`Edit ${node.name}`} onClick={event=>{event.stopPropagation();void openNodeEditor(node)}}><Pencil size={14}/></Button><Button size="icon-sm" variant="ghost" title="Delete node" aria-label={`Delete ${node.name}`} className="node-delete-action" onClick={event=>{event.stopPropagation();void deleteNode(node.id)}}><Trash2 size={14}/></Button></div></TableCell></TableRow>})}</TableBody></Table>{visibleNodes.length===0&&<div className="empty-state"><div className="empty-icon"><Network size={22}/></div><strong>{filter?"No matching nodes":selectedGroup==="all"?"No Base Nodes yet":"This group has no nodes"}</strong><span>{filter?"Try a different search term.":"Add a node or import a subscription to get started."}</span></div>}</CardContent></Card>}
                 </TabsContent>
                 <TabsContent value="chain" className="tab-panel">
@@ -544,10 +582,10 @@ function App() {
                     <div className="application-toggle-grid">{([ ["autoStart","Start core on application launch"],["runOnStartup","Run application on system startup"],["minimizeOnStart","Start minimized"],["closeToTray","Close to system tray"] ] as const).map(([key,label])=><label className="setting-toggle compact-setting-toggle" key={key}><span>{label}</span><input type="checkbox" checked={settingsDraft[key]} onChange={e=>setSettingsDraft({...settingsDraft,[key]:e.target.checked})}/></label>)}</div>
                     <p className="compact-setting-help">Startup registration and window behavior changes take effect on the next application launch.</p>
                   </CardContent></Card>
-                  <Card><CardHeader className="compact-card-header"><CardTitle><Monitor size={17}/> WebView</CardTitle></CardHeader><CardContent>
+                  {isLinuxWebView&&<Card><CardHeader className="compact-card-header"><CardTitle><Monitor size={17}/> WebView</CardTitle></CardHeader><CardContent>
                     <label className="setting-toggle compact-setting-toggle"><span>Disable hardware acceleration (Linux / WebKitGTK)</span><input type="checkbox" checked={settingsDraft.disableHardwareAcceleration??false} onChange={e=>setSettingsDraft({...settingsDraft,disableHardwareAcceleration:e.target.checked})}/></label>
                     <p className="compact-setting-help">Use software rendering for the application WebView. Restart ChainPort after saving. This does not change proxy traffic or Core performance.</p>
-                  </CardContent></Card>
+                  </CardContent></Card>}
                   <Card className="settings-management-card"><CardHeader className="compact-card-header"><CardTitle><Database size={17}/> Profiles, Data & Backup</CardTitle></CardHeader><CardContent>
                     <div className="settings-management-grid">
                       <section className="management-section"><div className="management-title"><Layers3 size={14}/> Profiles</div>
@@ -572,6 +610,7 @@ function App() {
       {contextMenu?.kind==="node"&&<div ref={contextMenuRef} className="node-context-menu" style={{left:contextMenu.x,top:contextMenu.y}} onContextMenu={event=>event.preventDefault()}>
         <div className="context-menu-title">{contextMenu.nodeIDs.length>1?contextMenu.nodeIDs.length+" selected Base Nodes":contextMenu.node.name}</div>
         {contextMenu.nodeIDs.length===1&&<><button onClick={()=>{void setActiveNode(contextMenu.node.id);setContextMenu(null)}}><Check size={14}/> Set as active</button><button onClick={()=>{void bindNodeTUN(contextMenu.node.id);setContextMenu(null)}}><ShieldCheck size={14}/> Bind TUN to this node</button><div className="context-menu-separator"/><button onClick={()=>{void openNodeEditor(contextMenu.node);setContextMenu(null)}}><Edit3 size={14}/> Edit</button><button onClick={()=>{const node=contextMenu.node;setContextMenu(null);setNodeTransfer({node,mode:"copy"})}}><Copy size={14}/> Clone selected</button><button onClick={()=>{const node=contextMenu.node;setContextMenu(null);setNodeTransfer({node,mode:"move"})}}><FolderInput size={14}/> Move to…</button><div className="context-menu-separator"/></>}
+        <button onClick={()=>void copyShareLinks(contextMenu.nodeIDs)}><Copy size={14}/> Export share link{contextMenu.nodeIDs.length>1?"s":""} to clipboard <span className="context-menu-shortcut">Ctrl+C</span></button>
         <button onClick={()=>void runNodeTest("tcp-ping",contextMenu.nodeIDs)}><Activity size={14}/> Test TCP ping</button>
         <button onClick={()=>void runNodeTest("real-delay",contextMenu.nodeIDs)}><Activity size={14}/> Test real delay</button>
         <div className="context-menu-separator"/>

@@ -12,6 +12,7 @@ export type {
     CreateSubscriptionInput,
     NodeCredentials,
     NodeTestResult,
+    ShareLinkImportResult,
     UpdateChainInput,
     UpdateNodeInput
 } from "./models.js";

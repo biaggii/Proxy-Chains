@@ -51,6 +51,12 @@ export interface NodeTestResult {
     "updatedAt": string;
 }
 
+export interface ShareLinkImportResult {
+    "workspace": domain$0.Workspace;
+    "imported": number;
+    "errors": string[] | null;
+}
+
 export interface UpdateChainInput {
     "id": string;
     "name": string;

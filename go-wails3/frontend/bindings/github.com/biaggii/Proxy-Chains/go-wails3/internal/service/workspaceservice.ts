@@ -104,6 +104,13 @@ export function ExportSettings(): $CancellablePromise<void> {
 }
 
 /**
+ * ExportShareLinks returns v2rayN-compatible URI share links for selected nodes.
+ */
+export function ExportShareLinks(nodeIDs: string[] | null): $CancellablePromise<string> {
+    return $Call.ByID(4146493879, nodeIDs);
+}
+
+/**
  * GetNodeCredentials reads only the username/password fields requested by the node editor.
  * Secret values are never included in Workspace snapshots or persisted in SQLite.
  */
@@ -141,6 +148,14 @@ export function ImportProfileBackup(password: string): $CancellablePromise<domai
 
 export function ImportSettings(): $CancellablePromise<domain$0.Workspace> {
     return $Call.ByID(1096868749);
+}
+
+/**
+ * ImportShareLinks imports one or more standard proxy share links into the
+ * active workspace. Credentials and protocol metadata remain in the OS vault.
+ */
+export function ImportShareLinks(text: string): $CancellablePromise<$models.ShareLinkImportResult> {
+    return $Call.ByID(3917352276, text);
 }
 
 export function MoveDataLocation(path: string): $CancellablePromise<profiles$0.State> {

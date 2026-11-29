@@ -43,7 +43,6 @@ xray.exe
 mihomo.exe
 
 # Platform / package artifacts
-go-wails3/build/windows/wails.exe.manifest
 .DS_Store
 Thumbs.db
 Desktop.ini

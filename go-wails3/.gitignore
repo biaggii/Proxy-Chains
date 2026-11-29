@@ -67,7 +67,6 @@ xray.exe
 mihomo.exe
 
 # Platform packaging artifacts
-build/windows/wails.exe.manifest
 *.exe
 
 # ---------- Log ----------

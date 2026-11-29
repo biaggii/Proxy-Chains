@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Events } from "@wailsio/runtime";
-import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Check, CircleHelp, Copy, FileText, FolderInput, Layers3, Network, Pencil, Search, Settings2, Shield, ShieldCheck, SlidersHorizontal, Waypoints, Rss, Plus, Trash2, Edit3, Database, FolderOpen, Download, Upload, KeyRound } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Check, CircleHelp, Copy, FileText, FolderInput, Layers3, Network, Pencil, Search, Settings2, Shield, ShieldCheck, SlidersHorizontal, Waypoints, Rss, Plus, Trash2, Edit3, Database, FolderOpen, Download, Upload, KeyRound, Monitor } from "lucide-react";
 import { WorkspaceService } from "../bindings/github.com/biaggii/Proxy-Chains/go-wails3/internal/service";
 import { Protocol } from "../bindings/github.com/biaggii/Proxy-Chains/go-wails3/internal/domain";
 import type { Chain, Node, Workspace } from "../bindings/github.com/biaggii/Proxy-Chains/go-wails3/internal/domain";
@@ -53,6 +53,11 @@ function App() {
   const [subscriptionBusyID,setSubscriptionBusyID]=useState<string|null>(null);
   const [settingsDraft,setSettingsDraft]=useState<Workspace["settings"]|null>(null);
   const [settingsBusy,setSettingsBusy]=useState(false);
+  const [settingsSaveState,setSettingsSaveState]=useState<"idle"|"pending"|"saving"|"saved"|"error">("idle");
+  const settingsSaveTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const settingsSaveInFlight=useRef(false);
+  const pendingSettingsSave=useRef<Workspace["settings"]|null>(null);
+  const lastSyncedSettings=useRef<string|null>(null);
   const [profileState,setProfileState]=useState<ProfileState|null>(null);
   const [selectedProfileID,setSelectedProfileID]=useState("");
   const [profileBusy,setProfileBusy]=useState(false);
@@ -88,7 +93,50 @@ function App() {
     return off;
   },[]);
 
-  useEffect(()=>{if(workspace)setSettingsDraft(structuredClone(workspace.settings))},[workspace?.settings]);
+  useEffect(()=>{
+    if(!workspace)return;
+    const incoming=JSON.stringify(workspace.settings);
+    const currentDraft=settingsDraft?JSON.stringify(settingsDraft):null;
+    if(lastSyncedSettings.current===null||currentDraft===lastSyncedSettings.current)setSettingsDraft(structuredClone(workspace.settings));
+    lastSyncedSettings.current=incoming;
+  },[workspace?.settings]);
+  useEffect(()=>{
+    if(!workspace||!settingsDraft)return;
+    const snapshot=structuredClone(settingsDraft);
+    if(JSON.stringify(snapshot)===JSON.stringify(workspace.settings))return;
+    if(settingsSaveTimer.current)clearTimeout(settingsSaveTimer.current);
+    setSettingsSaveState("pending");
+    settingsSaveTimer.current=setTimeout(()=>{
+      pendingSettingsSave.current=snapshot;
+      if(settingsSaveInFlight.current)return;
+      void (async()=>{
+        settingsSaveInFlight.current=true;
+        setSettingsBusy(true);
+        setSettingsSaveState("saving");
+        let saveFailed=false;
+        try{
+          while(pendingSettingsSave.current){
+            const target=pendingSettingsSave.current;
+            pendingSettingsSave.current=null;
+            try{
+              const next=await WorkspaceService.UpdateSettings(target);
+              setWorkspace(current=>current?{...current,settings:next.settings}:next);
+              setActionError(null);
+            }catch(error){
+              saveFailed=true;
+              setActionError(error instanceof Error?error.message:String(error));
+              if(!pendingSettingsSave.current)break;
+            }
+          }
+          setSettingsSaveState(saveFailed?"error":"saved");
+        }finally{
+          settingsSaveInFlight.current=false;
+          setSettingsBusy(false);
+        }
+      })();
+    },700);
+    return ()=>{if(settingsSaveTimer.current)clearTimeout(settingsSaveTimer.current)};
+  },[settingsDraft,workspace?.settings]);
   useEffect(()=>{if(workspace)setMixedPortDraft(String(workspace.settings.baseListenPort))},[workspace?.settings.baseListenPort]);
   useEffect(()=>{if(profileState&&(!selectedProfileID||!profileState.profiles?.some(profile=>profile.id===selectedProfileID)))setSelectedProfileID(profileState.activeProfileId)},[profileState,selectedProfileID]);
 
@@ -345,12 +393,6 @@ function App() {
     try{setWorkspace(await WorkspaceService.DeleteSubscription(id));setActionError(null)}catch(error){setActionError(error instanceof Error?error.message:String(error))}
   };
 
-  const saveSettings=async()=>{
-    if(!settingsDraft)return;setSettingsBusy(true);
-    try{const next=await WorkspaceService.UpdateSettings(settingsDraft);setWorkspace(next);setActionError(null)}
-    catch(error){setActionError(error instanceof Error?error.message:String(error))}finally{setSettingsBusy(false)}
-  };
-
   const saveMixedPort=async()=>{
     if(!workspace)return;
     const port=Number(mixedPortDraft);
@@ -460,7 +502,7 @@ function App() {
             </>
           ) : (
             <>
-              <div className="page-heading settings-page-heading"><div><div className="eyebrow">APPLICATION</div><h1>Settings</h1><p>Configure the proxy core and network behavior.</p></div><Button onClick={()=>void saveSettings()} disabled={settingsBusy}>{settingsBusy?"Saving…":"Save Settings"}</Button></div>
+              <div className="page-heading settings-page-heading"><div><div className="eyebrow">APPLICATION</div><h1>Settings</h1><p>Configure the proxy core and network behavior.</p></div><span className={`settings-save-status ${settingsSaveState}`} role="status">{settingsSaveState==="pending"?"Changes pending…":settingsSaveState==="saving"?"Saving…":settingsSaveState==="saved"?"All changes saved":settingsSaveState==="error"?"Save failed":"Auto-save · 700 ms pause"}</span></div>
               {settingsDraft&&<>
                 <div className="settings-grid">
                   <Card><CardHeader><CardTitle><SlidersHorizontal size={17}/> Core Engine</CardTitle></CardHeader><CardContent>
@@ -489,6 +531,10 @@ function App() {
                   <Card><CardHeader className="compact-card-header"><CardTitle><Settings2 size={17}/> Application</CardTitle></CardHeader><CardContent>
                     <div className="application-toggle-grid">{([ ["autoStart","Start core on application launch"],["runOnStartup","Run application on system startup"],["minimizeOnStart","Start minimized"],["closeToTray","Close to system tray"] ] as const).map(([key,label])=><label className="setting-toggle compact-setting-toggle" key={key}><span>{label}</span><input type="checkbox" checked={settingsDraft[key]} onChange={e=>setSettingsDraft({...settingsDraft,[key]:e.target.checked})}/></label>)}</div>
                     <p className="compact-setting-help">Startup registration and window behavior changes take effect on the next application launch.</p>
+                  </CardContent></Card>
+                  <Card><CardHeader className="compact-card-header"><CardTitle><Monitor size={17}/> WebView</CardTitle></CardHeader><CardContent>
+                    <label className="setting-toggle compact-setting-toggle"><span>Disable hardware acceleration (Linux / WebKitGTK)</span><input type="checkbox" checked={settingsDraft.disableHardwareAcceleration??false} onChange={e=>setSettingsDraft({...settingsDraft,disableHardwareAcceleration:e.target.checked})}/></label>
+                    <p className="compact-setting-help">Use software rendering for the application WebView. Restart ChainPort after saving. This does not change proxy traffic or Core performance.</p>
                   </CardContent></Card>
                   <Card className="settings-management-card"><CardHeader className="compact-card-header"><CardTitle><Database size={17}/> Profiles, Data & Backup</CardTitle></CardHeader><CardContent>
                     <div className="settings-management-grid">

@@ -215,3 +215,11 @@ Still not certified:
 - Subscription refresh reconciliation preserves a node's group assignment while it remains feed-owned. Group filtering/counts prefer a custom group assignment over the subscription's source group, avoiding duplicate appearance after a move.
 - `SetActiveBaseNode` now checks TCP reachability of TCP-based node endpoints with a 3-second timeout before committing the active selection. An unreachable hostname/port returns a clear error and leaves the previous active node unchanged. WireGuard and nodes explicitly using UDP skip this TCP probe because a TCP dial is not a valid UDP health check. This is endpoint reachability only; it does not authenticate proxy credentials or prove that the remote proxy can reach an arbitrary destination.
 - Added tests for reachable/unreachable activation, persisted Customs rename, moving subscription nodes, copying nodes with independent vault secrets, and preserving group assignments during subscription reconciliation.
+
+## 2026-11-28 Settings Auto-save and Ignore Rules
+
+- Removed the Settings page's manual Save Settings button. Settings drafts now auto-save after 700 ms without further edits. A single in-flight save is serialized; if the user changes values while a save is running, the latest debounced draft is saved next. The UI reports pending/saving/saved/error state.
+- The debounce applies to text fields as well as switches and selectors. It avoids a database write for every keystroke. Core executable Browse still updates the draft and is persisted through the same auto-save path.
+- Linux WebView hardware acceleration remains a persisted setting and is applied at next application launch through Wails v3 `LinuxWindow.WebviewGpuPolicy`.
+- Removed the blanket `.github/` ignore rule so GitHub workflows and templates can be tracked. Replaced broad `*.manifest` ignores with the specific generated Wails Windows manifest path.
+- Local RTK/Claude tooling files, archived local audit notes, generated build output, user state and local profile data remain ignored intentionally.

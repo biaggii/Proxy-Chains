@@ -145,16 +145,17 @@ type NetworkSettings struct {
 }
 
 type Settings struct {
-	CustomNodesGroupName string          `json:"customNodesGroupName,omitempty"`
-	BaseListenHost       string          `json:"baseListenHost"`
-	BaseListenPort       uint16          `json:"baseListenPort"`
-	Core                 CoreSettings    `json:"core"`
-	Network              NetworkSettings `json:"network"`
-	AutoStart            bool            `json:"autoStart"`
-	RunOnStartup         bool            `json:"runOnStartup"`
-	MinimizeOnStart      bool            `json:"minimizeOnStart"`
-	CloseToTray          bool            `json:"closeToTray"`
-	ConfigOutputDir      string          `json:"configOutputDir,omitempty"`
+	CustomNodesGroupName        string          `json:"customNodesGroupName,omitempty"`
+	DisableHardwareAcceleration bool            `json:"disableHardwareAcceleration,omitempty"`
+	BaseListenHost              string          `json:"baseListenHost"`
+	BaseListenPort              uint16          `json:"baseListenPort"`
+	Core                        CoreSettings    `json:"core"`
+	Network                     NetworkSettings `json:"network"`
+	AutoStart                   bool            `json:"autoStart"`
+	RunOnStartup                bool            `json:"runOnStartup"`
+	MinimizeOnStart             bool            `json:"minimizeOnStart"`
+	CloseToTray                 bool            `json:"closeToTray"`
+	ConfigOutputDir             string          `json:"configOutputDir,omitempty"`
 }
 
 type Workspace struct {

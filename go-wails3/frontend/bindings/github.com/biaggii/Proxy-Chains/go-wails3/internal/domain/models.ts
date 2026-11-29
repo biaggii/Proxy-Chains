@@ -97,6 +97,7 @@ export enum Protocol {
 
 export interface Settings {
     "customNodesGroupName"?: string;
+    "disableHardwareAcceleration"?: boolean;
     "baseListenHost": string;
     "baseListenPort": number;
     "core": CoreSettings;

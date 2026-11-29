@@ -17,7 +17,6 @@ bin/
 .clinerules/
 .codex/
 .cursor/
-.github/
 .rtk/
 CLAUDE.md
 RTK.md
@@ -68,7 +67,7 @@ xray.exe
 mihomo.exe
 
 # Platform packaging artifacts
-*.manifest
+build/windows/wails.exe.manifest
 *.exe
 
 # ---------- Log ----------

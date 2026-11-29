@@ -91,6 +91,10 @@ func main() {
 	}
 	workspaceService.StartSubscriptionScheduler(appContext)
 	settings := workspaceService.GetWorkspace().Settings
+	linuxGPU := application.WebviewGpuPolicyAlways
+	if settings.DisableHardwareAcceleration {
+		linuxGPU = application.WebviewGpuPolicyNever
+	}
 	app = application.New(application.Options{
 		Name:        "ChainPort Gateway",
 		Description: "Cross-platform proxy chain manager",
@@ -108,6 +112,7 @@ func main() {
 	}
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "ChainPort Gateway", Width: 1440, Height: 900, Hidden: hiddenOnLaunch,
+		Linux:            application.LinuxWindow{WebviewGpuPolicy: linuxGPU},
 		Mac:              application.MacWindow{InvisibleTitleBarHeight: 50, Backdrop: application.MacBackdropTranslucent, TitleBar: application.MacTitleBarHiddenInset},
 		BackgroundColour: application.NewRGB(15, 23, 42), URL: "/",
 	})

@@ -43,11 +43,11 @@ xray.exe
 mihomo.exe
 
 # Platform / package artifacts
+go-wails3/build/windows/wails.exe.manifest
 .DS_Store
 Thumbs.db
 Desktop.ini
 *.exe
-*.manifest
 dist/
 
 # Local user data and developer-only artifacts retained outside Git
@@ -83,7 +83,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .coverage
-.github/
 .project
 .settings/
 ehthumbs.db

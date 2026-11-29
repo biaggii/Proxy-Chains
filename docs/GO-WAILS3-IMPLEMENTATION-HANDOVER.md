@@ -223,3 +223,10 @@ Still not certified:
 - Linux WebView hardware acceleration remains a persisted setting and is applied at next application launch through Wails v3 `LinuxWindow.WebviewGpuPolicy`.
 - Removed the blanket `.github/` ignore rule so GitHub workflows and templates can be tracked. Replaced broad `*.manifest` ignores with the specific generated Wails Windows manifest path.
 - Local RTK/Claude tooling files, archived local audit notes, generated build output, user state and local profile data remain ignored intentionally.
+
+## 2026-11-29 Base Node activation interaction
+
+- A single click on a Base Node row only updates the row selection. It does not call `SetActiveBaseNode`.
+- Double-clicking a row or pressing Enter with exactly one Base Node selected calls `SetActiveBaseNode`.
+- The row action column does not expose Edit. Edit remains available from the single-node right-click context menu; this reduces accidental edits while keeping the action discoverable.
+- The README documents the same interaction so the usage instructions match the UI.

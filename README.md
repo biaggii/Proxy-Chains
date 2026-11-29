@@ -1,69 +1,123 @@
-# ChainPort Gateway
-ChainPort Gateway is a desktop proxy-chain manager built with **Go, Wails v3, React and TypeScript**. It manages Base Nodes, ordered multi-hop Chains, subscription sources, local proxy listeners and a single TUN route. sing-box, Xray and Mihomo remain external proxy data planes.
+<div align="center">
+  <h1>ChainPort Gateway</h1>
+  <p><strong>Desktop proxy manager for Base Nodes and multi-hop proxy Chains.</strong></p>
+  <p>Import subscriptions or share links, test proxy connectivity, build ordered proxy routes, and optionally route system traffic through TUN.</p>
+  <p>
+    <a href="https://github.com/biaggii/Proxy-Chains/releases">Download</a> ·
+    <a href="https://github.com/biaggii/Proxy-Chains/issues">Report a problem</a>
+  </p>
+</div>
 
 ## Features
 
-- Independent Profiles, each with its own Nodes, Groups, Chains, subscriptions and settings.
-- Configurable data-root directory containing all profile databases.
-- Settings-only JSON import/export without credentials or machine-specific executable paths.
-- Password-encrypted full-profile backups containing workspace data and OS-vault credentials.
-- Legacy state.json importer. The former Python/PySide6 application and runtime dependencies have been removed; no Python installation is required.
+- **Multiple proxy cores** — use sing-box, Xray or Mihomo with a locally installed core executable.
+- **Base Nodes** — manage SOCKS5, HTTP(S), VMess, VLESS, Trojan, Shadowsocks and supported subscription nodes.
+- **Subscriptions** — import Clash YAML or share-link subscriptions and refresh them on demand or automatically.
+- **Share links** — import from the clipboard with `Ctrl+V`; export selected nodes with `Ctrl+C`. Supports multiple links at once.
+- **Node groups** — organize manually managed nodes into custom groups without mixing them with subscription sources.
+- **Multi-hop Chains** — arrange Base Nodes in Entry-to-Exit order and give each Chain its own local listener.
+- **Connection tests** — run TCP ping and Core-backed real-delay tests; sort nodes by TCP ping or group.
+- **Mixed local proxy** — use a single SOCKS/HTTP-compatible listener. The default address is `127.0.0.1:10800` and the port can be changed from the Base Nodes toolbar.
+- **TUN mode** — bind TUN to a Base Node or an entire Chain when supported by the selected core and operating system.
+- **Profiles and backups** — keep separate workspaces, move the data directory, export preferences, and create password-encrypted full-profile backups.
+- **Local credential storage** — node credentials are stored in the operating system credential vault rather than in plain-text workspace records.
+- **Logs** — inspect core output and runtime events inside ChainPort.
 
-## Technology
+## Download and install
 
-- Go and Wails v3
-- React, TypeScript, Vite and pnpm
-- Tailwind CSS v4 and shadcn/ui Base UI components
-- SQLite persistence and OS credential vault integration
-- External sing-box, Xray and Mihomo binaries
+Download a published package for your operating system and CPU architecture from the [GitHub Releases page](https://github.com/biaggii/Proxy-Chains/releases). The release assets are the source of truth for which platforms and formats are available for each version.
 
-## Linux prerequisites
+| Platform | Package | Installation |
+| --- | --- | --- |
+| Windows | Release installer/package for the matching architecture | Download and run the published installer, or extract the archive if the release provides one. |
+| Linux | DEB, RPM, AppImage or archive when published | Install the package for your distribution, or make an AppImage executable before launching it. |
+| macOS | Only if a macOS package is published for that release | Download the matching Intel or Apple Silicon package. |
 
-Install Go, Node.js 24, pnpm 12, Wails v3 tooling, GTK4 and WebKitGTK 6.0 development/runtime packages. See the [Wails Linux build guide](https://v3.wails.io/guides/build/linux/).
+ChainPort does not bundle sing-box, Xray or Mihomo. Install the core you want to use separately, then open **Settings → Core Engine → Core executable path → Browse** and select its executable.
 
-## Build from source
+## Quick start
 
-From the repository root:
+1. Install and launch ChainPort Gateway.
+2. Open **Settings** and select sing-box, Xray or Mihomo.
+3. Browse to the matching core executable.
+4. Add Base Nodes by importing a subscription, pasting share links, or creating a node manually.
+5. Select a Base Node and press **Enter** or double-click it to set it as Active. A single click only selects the row.
+6. Press **Start**. ChainPort starts the selected core and exposes the shared local proxy listener.
+7. Configure your browser or application to use `127.0.0.1:10800` (or the Mixed port you selected).
 
-```bash
-cd go-wails3
-pnpm --dir frontend install --frozen-lockfile
-wails3 generate bindings -i -ts
-gofmt -w main.go internal
-go test ./...
-go test -race ./...
-go vet ./...
-pnpm --dir frontend run typecheck
-pnpm --dir frontend run build
-wails3 task linux:build windows:build
-./bin/chainport
-```
+## Import and export proxies
 
-The Linux executable is generated at go-wails3/bin/chainport. Linux packaging tasks are defined in go-wails3/build/linux/Taskfile.yml.
+### Paste share links
 
-## Profiles and data
+Copy one or more proxy links from another application, select the Base Nodes page, and press `Ctrl+V` or choose **Paste links**. Each valid line is imported as a Base Node; invalid lines are reported separately.
 
-The default data root is below the user's OS configuration directory. The active profile uses the existing chainport.db path for upgrade compatibility; additional profiles have independent SQLite databases below profiles/. The profile index and active-profile selection are stored in the data root. A small location pointer in the OS configuration directory allows the data root to be moved without changing the application install path.
+Supported link formats include SOCKS, HTTP(S), VMess, VLESS, Trojan and Shadowsocks.
 
-Settings > Profiles creates, renames, switches and deletes profiles. Settings > Data Location moves all profiles and data to an empty destination. The previous data directory is retained as a recovery copy; remove it manually only after verifying the new location.
+### Export share links
 
-## Import and export
+Select one or more Base Nodes and press `Ctrl+C`, or right-click the selection and choose **Export share links to clipboard**. Multiple nodes are copied as newline-separated links.
 
-- **Settings Only** exports portable application/core preferences as JSON. Machine-specific core executable paths and custom runtime output paths are omitted and retained locally on import.
-- **Encrypted Profile Backup** includes the active workspace and its credentials. It uses AES-256-GCM with PBKDF2-HMAC-SHA256 key derivation. The password is required to restore the backup; ChainPort cannot recover a forgotten password.
-- Legacy state.json import migrates old credentials into the OS credential vault.
+Share links can contain usernames, passwords or UUIDs. Treat copied links as credentials and do not post them publicly.
 
-Never commit workspace databases, subscription URLs, authorization headers, proxy credentials, private keys, generated core configurations or runtime logs.
+### Subscription URLs
 
-## Release boundary
+Open **Subscriptions**, add a subscription URL, and choose its update interval. ChainPort supports Clash YAML and supported share-link subscription payloads. Use Refresh to update a subscription immediately.
 
-Go tests, race tests, vet, frontend production build and Linux Wails build are verification gates. They do not certify external-site connectivity or privileged TUN packet flow. Xray native TUN is explicitly rejected; sing-box and Mihomo generate native TUN configurations. Windows/macOS packaging, signing and platform lifecycle behavior still require release acceptance testing.
+## Organize Base Nodes
 
-## Developer documentation
+- Click a row once to select it; this does not change the Active Node.
+- Double-click a row or select one row and press `Enter` to set it as Active.
+- Use `Ctrl`/`⌘` to select multiple rows, `Shift` to select a range, and `Ctrl+A`/`⌘+A` to select all visible rows.
+- Press `Delete` or `Backspace` to delete selected nodes.
+- Right-click a node for actions such as **Set as active**, **Edit**, **Clone**, **Move to group**, tests, share-link export and deletion.
+- Create custom groups to organize manually managed nodes. Subscription groups remain associated with their subscription source.
 
-- Developer guide: AGENTS.md
-- Current handover: docs/HANDOVER.md
-- Detailed Go/Wails implementation handover: docs/GO-WAILS3-IMPLEMENTATION-HANDOVER.md
-- Rewrite architecture and historical assessment: docs/GO-WAILS3-REWRITE-PLAN.md
+## Build a multi-hop Chain
 
-MIT License.
+1. Open the **Chain** tab.
+2. Choose **Create Chain**.
+3. Add Base Nodes to the route and arrange them in the required Entry-to-Exit order.
+4. Set the Chain name and local listening port, then save.
+5. Start the core to use the Chain listener.
+
+A Chain is an ordered route made from existing Base Nodes. Each saved Chain has its own local listener. A Chain can also be selected as the TUN route target where supported.
+
+## Test nodes
+
+- **TCP Ping** measures the time to establish a TCP connection to the node endpoint. DNS resolution is excluded from the displayed connect time.
+- **Real Delay** starts a temporary core route and sends HTTP requests through the selected proxy nodes. It measures end-to-end proxy response time rather than only the TCP handshake.
+- Run tests from the node context menu. Results appear in the TCP Ping and Real Delay columns; click the TCP Ping or Group / Source header to sort.
+
+## TUN and network settings
+
+ChainPort can bind TUN to a Base Node or a complete Chain. TUN availability and required privileges depend on the operating system and selected core. Start with the ordinary local Mixed listener if you do not need system-wide routing.
+
+Settings include:
+
+- Shared listener host and DNS settings.
+- UDP forwarding, IPv6, sniffing, LAN access, multiplexing, TLS and QUIC options.
+- Core executable path and log level.
+- Application startup and tray behavior.
+- Independent profiles, data-location migration, settings export/import and encrypted full-profile backup/restore.
+
+The WebView hardware-acceleration option is shown on Linux builds using WebKitGTK. Changes to that option require restarting ChainPort.
+
+## Data and privacy
+
+Workspace data is stored locally. Credentials are kept in the operating system credential vault; full-profile backups include credentials only inside a password-encrypted backup. Share links copied to the clipboard may contain credentials, so handle them as secrets.
+
+## Troubleshooting
+
+- **Core does not start:** confirm the selected core executable exists and is compatible with the selected core type. Open **Logs** for the startup error.
+- **Local proxy does not connect:** confirm ChainPort is Running and that your application uses the configured Mixed listener host and port.
+- **TUN does not start:** check operating-system permissions and the selected core's TUN support. Try the local Mixed listener to separate core connectivity from TUN setup.
+- **Subscription contains invalid nodes:** open the subscription details and review its parse errors; unsupported or malformed lines are skipped.
+
+## Support
+
+- [Issues and bug reports](https://github.com/biaggii/Proxy-Chains/issues)
+- [Releases](https://github.com/biaggii/Proxy-Chains/releases)
+
+## Legacy Python edition
+
+The previous Python/PySide6 source is preserved on the [`backup/main-before-go-wails3-20261119` branch](https://github.com/biaggii/Proxy-Chains/tree/backup/main-before-go-wails3-20261119). New development takes place in the Go + Wails application.

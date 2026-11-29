@@ -8,6 +8,32 @@ func TestDefaultWorkspaceUsesMixedPort10800(t *testing.T) {
 	}
 }
 
+func TestDefaultCoreSettingsMatchV2rayNCoreDefaultsWithoutChinaDNS(t *testing.T) {
+	w := DefaultWorkspace()
+	if w.Settings.Network.BootstrapDNS != "1.1.1.1" {
+		t.Fatalf("bootstrap DNS = %q, want Cloudflare 1.1.1.1", w.Settings.Network.BootstrapDNS)
+	}
+	if w.Settings.Core.LogToFile || w.Settings.Core.LogLevel != "error" || w.Settings.Core.EnableSingboxCache != true {
+		t.Fatalf("unexpected core logging/cache defaults: %+v", w.Settings.Core)
+	}
+	if w.Settings.Network.HysteriaUpMbps != 100 || w.Settings.Network.HysteriaDownMbps != 100 || !w.Settings.Network.EnableFragment || !w.Settings.Network.EnableFinalFragment {
+		t.Fatalf("unexpected protocol defaults: %+v", w.Settings.Network)
+	}
+	if w.Settings.Core.XrayMuxConcurrency != 8 || w.Settings.Core.XrayMuxXUDPConcurrency != 16 || w.Settings.Core.XrayMuxXUDPProxyUDP443 != "reject" {
+		t.Fatalf("unexpected Xray Mux defaults: %+v", w.Settings.Core)
+	}
+}
+
+func TestValidateRejectsMainlandChinaBootstrapResolvers(t *testing.T) {
+	for _, resolver := range []string{"119.29.29.29", "223.5.5.5", "114.114.114.114"} {
+		w := DefaultWorkspace()
+		w.Settings.Network.BootstrapDNS = resolver
+		if err := w.Validate(); err == nil {
+			t.Errorf("expected mainland China DNS %s to be rejected", resolver)
+		}
+	}
+}
+
 func TestValidatePreservesOrderedMultiHopTUN(t *testing.T) {
 	w := DefaultWorkspace()
 	w.Nodes = []Node{{ID: "entry", Name: "Entry", Protocol: ProtocolVLESS, Server: "entry.example", Port: 443}, {ID: "exit", Name: "Exit", Protocol: ProtocolSOCKS5, Server: "exit.example", Port: 1080}}

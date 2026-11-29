@@ -23,6 +23,10 @@ func (s adapterSecrets) Delete(_ context.Context, k string) error        { delet
 func adapterWorkspace() (domain.Workspace, adapterSecrets) {
 	s := adapterSecrets{"entry-uuid": "entry-secret-uuid", "exit-password": "exit-secret-password"}
 	w := domain.DefaultWorkspace()
+	// Keep the adapter fixture's legacy route assertions focused; default
+	// fragmentation is covered by the dedicated settings-default test.
+	w.Settings.Network.EnableFragment = false
+	w.Settings.Network.EnableFinalFragment = false
 	w.Nodes = []domain.Node{
 		{ID: "entry", Name: "Entry", Protocol: domain.ProtocolVLESS, Server: "entry.example", Port: 443, Credentials: domain.Credentials{UUIDRef: "entry-uuid"}, Transport: domain.Transport{Network: "ws", Path: "/edge", Host: "cdn.example"}, TLS: domain.TLSOptions{Enabled: true, SNI: "cdn.example"}},
 		{ID: "exit", Name: "Exit", Protocol: domain.ProtocolSOCKS5, Server: "127.0.0.1", Port: 1080, Credentials: domain.Credentials{PasswordRef: "exit-password"}, Transport: domain.Transport{Network: "tcp"}},
@@ -151,6 +155,105 @@ func TestGenerateAllCoreAdaptersWithOrderedChain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCoreBasicSettingsAreAppliedToGeneratedConfigs(t *testing.T) {
+	w, secrets := adapterWorkspace()
+	w.Chains = nil
+	w.PortBindings = nil
+	w.ActiveNodeID = "entry"
+	w.Settings.Core.LogToFile = true
+	w.Settings.Core.DefaultTLSFingerprint = "firefox"
+	w.Settings.Core.DefaultUserAgent = "chrome"
+	w.Settings.Core.BindInterface = "eth0"
+	w.Settings.Core.SendThrough = "192.0.2.10"
+	w.Settings.Core.XrayMuxConcurrency = 8
+	w.Settings.Core.XrayMuxXUDPConcurrency = 16
+	w.Settings.Core.XrayMuxXUDPProxyUDP443 = "reject"
+	w.Settings.Core.EnableSingboxCache = true
+	w.Settings.ConfigOutputDir = t.TempDir()
+	w.Settings.Network.EnableMux = true
+
+	t.Run("sing-box", func(t *testing.T) {
+		generated, err := GenerateConfig(context.Background(), w, "sing-box", secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]any
+		if err := json.Unmarshal(generated.Data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["log"].(map[string]any)["output"] == "" {
+			t.Fatal("sing-box file logging path missing")
+		}
+		if config["experimental"].(map[string]any)["cache_file"].(map[string]any)["enabled"] != true {
+			t.Fatal("sing-box cache file not enabled")
+		}
+		out := findMap(config["outbounds"].([]any), "CHAIN___base___H1")
+		if out == nil || out["bind_interface"] != "eth0" || out["inet4_bind_address"] != nil {
+			t.Fatalf("sing-box dial settings missing: %+v", out)
+		}
+		tls := out["tls"].(map[string]any)
+		if tls["utls"].(map[string]any)["fingerprint"] != "firefox" {
+			t.Fatalf("sing-box TLS fingerprint not applied: %+v", tls)
+		}
+		if out["transport"].(map[string]any)["headers"].(map[string]any)["User-Agent"] == "chrome" {
+			t.Fatal("User-Agent preset was not expanded to a browser header")
+		}
+	})
+
+	t.Run("xray", func(t *testing.T) {
+		generated, err := GenerateConfig(context.Background(), w, "xray", secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]any
+		if err := json.Unmarshal(generated.Data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["log"].(map[string]any)["error"] == "" {
+			t.Fatal("Xray file logging path missing")
+		}
+		out := findMap(config["outbounds"].([]any), "CHAIN___base___H1")
+		if out["sendThrough"] != "192.0.2.10" {
+			t.Fatalf("Xray SendThrough not applied: %+v", out)
+		}
+		mux := out["mux"].(map[string]any)
+		if mux["concurrency"] != float64(8) || mux["xudpConcurrency"] != float64(16) || mux["xudpProxyUDP443"] != "reject" {
+			t.Fatalf("Xray Mux options missing: %+v", mux)
+		}
+		stream := out["streamSettings"].(map[string]any)
+		if stream["sockopt"].(map[string]any)["interface"] != "eth0" {
+			t.Fatalf("Xray bind interface missing: %+v", stream)
+		}
+		if stream["tlsSettings"].(map[string]any)["fingerprint"] != "firefox" {
+			t.Fatalf("Xray fingerprint missing: %+v", stream)
+		}
+		if stream["wsSettings"].(map[string]any)["headers"].(map[string]any)["User-Agent"] == "chrome" {
+			t.Fatal("Xray User-Agent preset was not expanded to a browser header")
+		}
+	})
+
+	t.Run("mihomo", func(t *testing.T) {
+		generated, err := GenerateConfig(context.Background(), w, "mihomo", secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]any
+		if err := yaml.Unmarshal(generated.Data, &config); err != nil {
+			t.Fatal(err)
+		}
+		if config["log-file"] == "" || config["interface-name"] != "eth0" {
+			t.Fatalf("Mihomo log/interface settings missing: %+v", config)
+		}
+		proxy := config["proxies"].([]any)[0].(map[string]any)
+		if proxy["client-fingerprint"] != "firefox" {
+			t.Fatalf("Mihomo fingerprint missing: %+v", proxy)
+		}
+		if proxy["ws-opts"].(map[string]any)["headers"].(map[string]any)["User-Agent"] == "chrome" {
+			t.Fatal("Mihomo User-Agent preset was not expanded to a browser header")
+		}
+	})
 }
 
 func TestGenerateAdaptersDisableMultiplexForEveryHopInMultiHopChains(t *testing.T) {
@@ -293,14 +396,14 @@ func TestGenerateAdaptersRejectUnsupportedXrayH2Transport(t *testing.T) {
 func TestAdaptersDoNotEmitNilShadowsocksPluginForOrdinaryNodes(t *testing.T) {
 	for _, protocol := range []domain.Protocol{domain.ProtocolVMess, domain.ProtocolVLESS, domain.ProtocolTrojan, domain.ProtocolShadowsocks, domain.ProtocolSOCKS5, domain.ProtocolHTTP} {
 		node := ResolvedNode{Domain: domain.Node{Protocol: protocol, Server: "proxy.example", Port: 443, Transport: domain.Transport{Network: "tcp"}}, UUID: "00000000-0000-0000-0000-000000000001", Password: "secret", Extra: map[string]any{}}
-		sing, _, err := singBoxOutbound(node, "test", domain.DefaultWorkspace().Settings.Network)
+		sing, _, err := singBoxOutbound(node, "test", domain.DefaultWorkspace().Settings.Network, domain.DefaultWorkspace().Settings.Core)
 		if err != nil {
 			t.Fatalf("sing-box %s: %v", protocol, err)
 		}
 		if _, exists := sing["plugin"]; exists {
 			t.Fatalf("sing-box %s unexpectedly emitted plugin: %#v", protocol, sing["plugin"])
 		}
-		mihomo, err := mihomoProxy(node, "test", domain.DefaultWorkspace().Settings.Network)
+		mihomo, err := mihomoProxy(node, "test", domain.DefaultWorkspace().Settings.Network, domain.DefaultWorkspace().Settings.Core)
 		if err != nil {
 			t.Fatalf("Mihomo %s: %v", protocol, err)
 		}
@@ -313,14 +416,14 @@ func TestAdaptersDoNotEmitNilShadowsocksPluginForOrdinaryNodes(t *testing.T) {
 func TestHTTPSProxyEmitsTLSForAllCoreAdapters(t *testing.T) {
 	node := ResolvedNode{Domain: domain.Node{Protocol: domain.ProtocolHTTP, Name: "HTTPS", Server: "proxy.example", Port: 8443, Transport: domain.Transport{Network: "tcp"}, TLS: domain.TLSOptions{Enabled: true, SNI: "proxy.example", ALPN: []string{"h2"}}}, Username: "user", Password: "password", Extra: map[string]any{}}
 	network := domain.DefaultWorkspace().Settings.Network
-	sing, _, err := singBoxOutbound(node, "https-test", network)
+	sing, _, err := singBoxOutbound(node, "https-test", network, domain.DefaultWorkspace().Settings.Core)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tls, ok := sing["tls"].(map[string]any); !ok || tls["enabled"] != true || tls["server_name"] != "proxy.example" {
 		t.Fatalf("sing-box HTTPS proxy TLS missing: %+v", sing)
 	}
-	xray, err := xrayOutbound(node, "https-test", network)
+	xray, err := xrayOutbound(node, "https-test", network, domain.DefaultWorkspace().Settings.Core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +431,7 @@ func TestHTTPSProxyEmitsTLSForAllCoreAdapters(t *testing.T) {
 	if stream["security"] != "tls" || stream["tlsSettings"].(map[string]any)["serverName"] != "proxy.example" {
 		t.Fatalf("Xray HTTPS proxy TLS missing: %+v", xray)
 	}
-	mihomo, err := mihomoProxy(node, "https-test", network)
+	mihomo, err := mihomoProxy(node, "https-test", network, domain.DefaultWorkspace().Settings.Core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +647,7 @@ func TestXHTTPTransportIsExplicitAcrossCoreAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	xray, err := xrayOutbound(resolved, "XHTTP", w.Settings.Network)
+	xray, err := xrayOutbound(resolved, "XHTTP", w.Settings.Network, domain.DefaultWorkspace().Settings.Core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +659,7 @@ func TestXHTTPTransportIsExplicitAcrossCoreAdapters(t *testing.T) {
 	if settings["path"] != "/api" || settings["host"] != "cdn.example" || settings["mode"] != "stream-up" || settings["extra"].(map[string]any)["xPaddingBytes"] != "100-1000" {
 		t.Fatalf("Xray XHTTP options missing: %+v", settings)
 	}
-	mihomo, err := mihomoProxy(resolved, "XHTTP", w.Settings.Network)
+	mihomo, err := mihomoProxy(resolved, "XHTTP", w.Settings.Network, domain.DefaultWorkspace().Settings.Core)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +667,7 @@ func TestXHTTPTransportIsExplicitAcrossCoreAdapters(t *testing.T) {
 	if mihomo["network"] != "xhttp" || opts["mode"] != "stream-up" || opts["xPaddingBytes"] != "100-1000" {
 		t.Fatalf("Mihomo XHTTP options missing: %+v", mihomo)
 	}
-	if _, _, err := singBoxOutbound(resolved, "XHTTP", w.Settings.Network); err == nil || !strings.Contains(err.Error(), "does not support Xray XHTTP") {
+	if _, _, err := singBoxOutbound(resolved, "XHTTP", w.Settings.Network, domain.DefaultWorkspace().Settings.Core); err == nil || !strings.Contains(err.Error(), "does not support Xray XHTTP") {
 		t.Fatalf("sing-box should reject unsupported XHTTP explicitly, got %v", err)
 	}
 }

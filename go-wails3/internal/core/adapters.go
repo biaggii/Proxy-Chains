@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -154,7 +155,7 @@ func generateSingBox(ctx context.Context, w domain.Workspace, secrets security.S
 		}
 		for i, node := range route.Hops {
 			tag := routeTag(route.ID, i+1)
-			ob, endpoint, err := singBoxOutbound(node, tag, routeNetwork)
+			ob, endpoint, err := singBoxOutbound(node, tag, routeNetwork, w.Settings.Core)
 			if err != nil {
 				return nil, err
 			}
@@ -290,7 +291,16 @@ func generateSingBox(ctx context.Context, w domain.Workspace, secrets security.S
 	}
 	dns := map[string]any{"servers": dnsServers, "rules": dnsRules, "final": finalDNS, "strategy": dnsStrategy}
 	defaultResolver := map[string]any{"server": "direct_dns", "strategy": dnsStrategy}
-	config := map[string]any{"log": map[string]any{"level": normalizeLogLevel("sing-box", w.Settings.Core.LogLevel), "timestamp": true}, "dns": dns, "inbounds": inbounds, "outbounds": outbounds, "endpoints": endpoints, "route": map[string]any{"rules": rules, "final": "DIRECT", "auto_detect_interface": w.TUN.Enabled, "default_domain_resolver": defaultResolver}}
+	logConfig := map[string]any{"level": normalizeLogLevel("sing-box", w.Settings.Core.LogLevel), "timestamp": true}
+	if w.Settings.Core.LogToFile && w.Settings.ConfigOutputDir != "" {
+		logConfig["output"] = filepath.Join(w.Settings.ConfigOutputDir, "sing-box.log")
+	}
+	cacheFile := map[string]any{"enabled": w.Settings.Core.EnableSingboxCache}
+	if w.Settings.ConfigOutputDir != "" {
+		cacheFile["path"] = filepath.Join(w.Settings.ConfigOutputDir, "cache.db")
+	}
+	experimental := map[string]any{"cache_file": cacheFile}
+	config := map[string]any{"log": logConfig, "experimental": experimental, "dns": dns, "inbounds": inbounds, "outbounds": outbounds, "endpoints": endpoints, "route": map[string]any{"rules": rules, "final": "DIRECT", "auto_detect_interface": w.TUN.Enabled, "default_domain_resolver": defaultResolver}}
 	return json.MarshalIndent(config, "", "  ")
 }
 
@@ -360,7 +370,7 @@ func dnsBootstrapHosts() map[string]any {
 	}
 }
 
-func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (map[string]any, bool, error) {
+func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings, core domain.CoreSettings) (map[string]any, bool, error) {
 	d := n.Domain
 	if d.Protocol == domain.ProtocolVLESS && d.Flow != "" && (d.Transport.Network != "" && d.Transport.Network != "tcp" && d.Transport.Network != "raw") {
 		return nil, false, fmt.Errorf("sing-box VLESS flow %q requires RAW/TCP transport", d.Flow)
@@ -448,7 +458,7 @@ func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings)
 		} else if d.Transport.Network == "h2" || d.Transport.Network == "http" {
 			tls["alpn"] = []string{"h2"}
 		}
-		if fingerprint := nodeParam(n.Extra, "fp"); fingerprint != "" {
+		if fingerprint := defaultString(nodeParam(n.Extra, "fp"), core.DefaultTLSFingerprint); fingerprint != "" {
 			tls["utls"] = map[string]any{"enabled": true, "fingerprint": fingerprint}
 		}
 		if nodeParam(n.Extra, "security") == "reality" {
@@ -476,6 +486,14 @@ func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings)
 		if d.Transport.Host != "" {
 			tr["headers"] = map[string]string{"Host": d.Transport.Host}
 		}
+		if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+			headers, _ := tr["headers"].(map[string]string)
+			if headers == nil {
+				headers = map[string]string{}
+			}
+			headers["User-Agent"] = userAgent
+			tr["headers"] = headers
+		}
 		ob["transport"] = tr
 	} else if d.Transport.Network == "grpc" {
 		tr := map[string]any{"type": "grpc"}
@@ -485,6 +503,9 @@ func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings)
 		ob["transport"] = tr
 	} else if d.Transport.Network == "h2" || d.Transport.Network == "http" {
 		tr := map[string]any{"type": "http"}
+		if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+			tr["headers"] = map[string]string{"User-Agent": userAgent}
+		}
 		if d.Transport.Path != "" {
 			tr["path"] = d.Transport.Path
 		}
@@ -494,6 +515,9 @@ func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings)
 		ob["transport"] = tr
 	} else if d.Transport.Network == "httpupgrade" {
 		tr := map[string]any{"type": "httpupgrade"}
+		if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+			tr["headers"] = map[string]string{"User-Agent": userAgent}
+		}
 		if d.Transport.Path != "" {
 			tr["path"] = d.Transport.Path
 		}
@@ -505,6 +529,15 @@ func singBoxOutbound(n ResolvedNode, tag string, network domain.NetworkSettings)
 		return nil, false, fmt.Errorf("sing-box does not support Xray XHTTP transport; select Xray or Mihomo for this node")
 	} else if d.Transport.Network != "" && d.Transport.Network != "tcp" && d.Transport.Network != "raw" {
 		return nil, false, fmt.Errorf("sing-box transport %q is not supported by this adapter", d.Transport.Network)
+	}
+	if core.BindInterface != "" {
+		ob["bind_interface"] = core.BindInterface
+	} else if ip := net.ParseIP(strings.TrimSpace(core.SendThrough)); ip != nil {
+		if ip.To4() != nil {
+			ob["inet4_bind_address"] = ip.String()
+		} else {
+			ob["inet6_bind_address"] = ip.String()
+		}
 	}
 	if plugin := extraString(n.Extra, "plugin"); plugin != "" {
 		pluginName := plugin
@@ -543,7 +576,7 @@ func generateXray(ctx context.Context, w domain.Workspace, secrets security.Secr
 				return nil, fmt.Errorf("Xray cannot place a WireGuard outbound after another Chain hop; place WireGuard first or use sing-box/Mihomo")
 			}
 			tag := routeTag(route.ID, i+1)
-			ob, err := xrayOutbound(node, tag, routeNetwork)
+			ob, err := xrayOutbound(node, tag, routeNetwork, w.Settings.Core)
 			if err != nil {
 				return nil, err
 			}
@@ -628,7 +661,12 @@ func generateXray(ctx context.Context, w domain.Workspace, secrets security.Secr
 		}
 	}
 	rules = append([]any{map[string]any{"type": "field", "inboundTag": []string{"dns-module"}, "outboundTag": dnsOutbound}}, rules...)
-	config := map[string]any{"log": map[string]any{"loglevel": normalizeLogLevel("xray", w.Settings.Core.LogLevel)}, "dns": dnsConfig, "inbounds": inbounds, "outbounds": outbounds, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
+	logConfig := map[string]any{"loglevel": normalizeLogLevel("xray", w.Settings.Core.LogLevel)}
+	if w.Settings.Core.LogToFile && w.Settings.ConfigOutputDir != "" {
+		logConfig["access"] = filepath.Join(w.Settings.ConfigOutputDir, "xray-access.log")
+		logConfig["error"] = filepath.Join(w.Settings.ConfigOutputDir, "xray-error.log")
+	}
+	config := map[string]any{"log": logConfig, "dns": dnsConfig, "inbounds": inbounds, "outbounds": outbounds, "routing": map[string]any{"domainStrategy": "AsIs", "rules": rules}}
 	return json.MarshalIndent(config, "", "  ")
 }
 
@@ -661,7 +699,7 @@ func xrayDNSConfig(w domain.Workspace) (map[string]any, error) {
 	}, nil
 }
 
-func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (map[string]any, error) {
+func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings, core domain.CoreSettings) (map[string]any, error) {
 	d := n.Domain
 	if d.Protocol == domain.ProtocolVLESS && d.Flow != "" && !d.TLS.Enabled {
 		return nil, fmt.Errorf("Xray VLESS flow %q requires TLS or REALITY", d.Flow)
@@ -744,7 +782,20 @@ func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (m
 		return nil, fmt.Errorf("Xray VLESS flow %q requires TLS or REALITY", d.Flow)
 	}
 	if network.EnableMux && (d.Protocol == domain.ProtocolVMess || d.Protocol == domain.ProtocolVLESS || d.Protocol == domain.ProtocolTrojan || d.Protocol == domain.ProtocolShadowsocks) {
-		ob["mux"] = map[string]any{"enabled": true, "concurrency": 8}
+		mux := map[string]any{"enabled": true}
+		if core.XrayMuxConcurrency != 0 {
+			mux["concurrency"] = core.XrayMuxConcurrency
+		}
+		if core.XrayMuxXUDPConcurrency != 0 {
+			mux["xudpConcurrency"] = core.XrayMuxXUDPConcurrency
+		}
+		if core.XrayMuxXUDPProxyUDP443 != "" {
+			mux["xudpProxyUDP443"] = core.XrayMuxXUDPProxyUDP443
+		}
+		ob["mux"] = mux
+	}
+	if core.SendThrough != "" {
+		ob["sendThrough"] = core.SendThrough
 	}
 	if d.Protocol != domain.ProtocolWireGuard {
 		networkName := strings.ToLower(defaultString(d.Transport.Network, "tcp"))
@@ -765,6 +816,9 @@ func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (m
 			return nil, fmt.Errorf("Xray transport %q is not supported by this adapter", networkName)
 		}
 		stream := map[string]any{"method": networkName}
+		if core.BindInterface != "" {
+			stream["sockopt"] = map[string]any{"interface": core.BindInterface}
+		}
 		if d.TLS.Enabled {
 			security := "tls"
 			if nodeParam(n.Extra, "security") == "reality" {
@@ -793,7 +847,7 @@ func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (m
 				tls["alpn"] = alpn
 			}
 			if security == "tls" {
-				if fingerprint := nodeParam(n.Extra, "fp"); fingerprint != "" {
+				if fingerprint := defaultString(nodeParam(n.Extra, "fp"), core.DefaultTLSFingerprint); fingerprint != "" {
 					tls["fingerprint"] = fingerprint
 				}
 				stream["tlsSettings"] = tls
@@ -802,7 +856,10 @@ func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (m
 				if key == "" {
 					return nil, fmt.Errorf("Xray REALITY requires the server public key (pbk)")
 				}
-				reality := map[string]any{"serverName": defaultString(d.TLS.SNI, d.Server), "fingerprint": defaultString(nodeParam(n.Extra, "fp"), "chrome"), "password": key}
+				reality := map[string]any{"serverName": defaultString(d.TLS.SNI, d.Server), "password": key}
+				if fingerprint := defaultString(nodeParam(n.Extra, "fp"), core.DefaultTLSFingerprint); fingerprint != "" {
+					reality["fingerprint"] = fingerprint
+				}
 				if shortID := nodeParam(n.Extra, "sid"); shortID != "" {
 					reality["shortId"] = shortID
 				}
@@ -814,16 +871,30 @@ func xrayOutbound(n ResolvedNode, tag string, network domain.NetworkSettings) (m
 		}
 		if networkName == "websocket" {
 			ws := map[string]any{"path": d.Transport.Path}
+			if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+				ws["headers"] = map[string]string{"User-Agent": userAgent}
+			}
 			if d.Transport.Host != "" {
-				ws["headers"] = map[string]string{"Host": d.Transport.Host}
+				headers := map[string]string{"Host": d.Transport.Host}
+				if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+					headers["User-Agent"] = userAgent
+				}
+				ws["headers"] = headers
 			}
 			stream["wsSettings"] = ws
 		}
 		if networkName == "grpc" {
-			stream["grpcSettings"] = map[string]any{"serviceName": d.Transport.Path}
+			grpc := map[string]any{"serviceName": d.Transport.Path}
+			if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+				grpc["user_agent"] = userAgent
+			}
+			stream["grpcSettings"] = grpc
 		}
 		if networkName == "httpupgrade" {
 			upgrade := map[string]any{"path": defaultString(d.Transport.Path, "/")}
+			if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+				upgrade["headers"] = map[string]string{"User-Agent": userAgent}
+			}
 			if d.Transport.Host != "" {
 				upgrade["host"] = d.Transport.Host
 			}
@@ -923,7 +994,7 @@ func generateMihomo(ctx context.Context, w domain.Workspace, secrets security.Se
 			routeNetwork.EnableMux = false
 		}
 		for i, node := range route.Hops {
-			proxy, err := mihomoProxy(node, routeTag(route.ID, i+1), routeNetwork)
+			proxy, err := mihomoProxy(node, routeTag(route.ID, i+1), routeNetwork, w.Settings.Core)
 			if err != nil {
 				return nil, err
 			}
@@ -967,6 +1038,12 @@ func generateMihomo(ctx context.Context, w domain.Workspace, secrets security.Se
 	}
 	remoteDNSForProxy := w.Settings.Network.RemoteDNSURL + "#" + dnsProxy
 	config := map[string]any{"ipv6": w.Settings.Network.EnableIPv6, "allow-lan": w.Settings.Network.AllowLAN, "mode": "rule", "log-level": normalizeLogLevel("mihomo", w.Settings.Core.LogLevel), "proxies": proxies, "listeners": listeners, "rules": []string{"MATCH,DIRECT"}, "sub-rules": subRules, "dns": map[string]any{"enable": true, "ipv6": w.Settings.Network.EnableIPv6, "default-nameserver": []string{w.Settings.Network.BootstrapDNS}, "proxy-server-nameserver": []string{w.Settings.Network.BootstrapDNS}, "direct-nameserver": []string{w.Settings.Network.BootstrapDNS}, "nameserver": []string{remoteDNSForProxy}}}
+	if w.Settings.Core.LogToFile && w.Settings.ConfigOutputDir != "" {
+		config["log-file"] = filepath.Join(w.Settings.ConfigOutputDir, "mihomo.log")
+	}
+	if w.Settings.Core.BindInterface != "" {
+		config["interface-name"] = w.Settings.Core.BindInterface
+	}
 	if w.TUN.Enabled {
 		target := finalByID["__tun_base_node__"]
 		if target == "" {
@@ -1016,7 +1093,7 @@ func mihomoListenerRules(finalTag string, blockQUIC bool) []string {
 	return append(rules, "MATCH,"+finalTag)
 }
 
-func mihomoProxy(n ResolvedNode, name string, network domain.NetworkSettings) (map[string]any, error) {
+func mihomoProxy(n ResolvedNode, name string, network domain.NetworkSettings, core domain.CoreSettings) (map[string]any, error) {
 	d := n.Domain
 	if d.Protocol == domain.ProtocolVLESS && d.Flow != "" && !d.TLS.Enabled {
 		return nil, fmt.Errorf("Mihomo VLESS flow %q requires TLS or REALITY", d.Flow)
@@ -1109,7 +1186,7 @@ func mihomoProxy(n ResolvedNode, name string, network domain.NetworkSettings) (m
 	if (d.TLS.Enabled || d.Protocol == domain.ProtocolTrojan) && (d.TLS.Insecure || network.AllowInsecure) {
 		p["skip-cert-verify"] = true
 	}
-	if fingerprint := nodeParam(n.Extra, "fp"); fingerprint != "" {
+	if fingerprint := defaultString(nodeParam(n.Extra, "fp"), core.DefaultTLSFingerprint); fingerprint != "" {
 		p["client-fingerprint"] = fingerprint
 	}
 	if len(d.TLS.ALPN) > 0 {
@@ -1124,8 +1201,15 @@ func mihomoProxy(n ResolvedNode, name string, network domain.NetworkSettings) (m
 	}
 	if d.Transport.Network == "ws" {
 		ws := map[string]any{"path": d.Transport.Path}
+		if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+			ws["headers"] = map[string]string{"User-Agent": userAgent}
+		}
 		if d.Transport.Host != "" {
-			ws["headers"] = map[string]string{"Host": d.Transport.Host}
+			headers := map[string]string{"Host": d.Transport.Host}
+			if userAgent := defaultUserAgentHeader(core.DefaultUserAgent); userAgent != "" {
+				headers["User-Agent"] = userAgent
+			}
+			ws["headers"] = headers
 		}
 		p["network"] = "ws"
 		p["ws-opts"] = ws
@@ -1187,6 +1271,27 @@ func mihomoProxy(n ResolvedNode, name string, network domain.NetworkSettings) (m
 		p["smux"] = map[string]any{"enabled": true, "protocol": "h2mux"}
 	}
 	return p, nil
+}
+
+func defaultUserAgentHeader(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "none":
+		return ""
+	case "chrome":
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/92.0.4515.131 Safari/537.36"
+	case "firefox":
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:90.0) Gecko/20100101 Firefox/90.0"
+	case "safari":
+		return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.1.1 Safari/605.1.15"
+	case "edge":
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36 Edg/91.0.864.70"
+	case "golang":
+		return "Go-http-client/1.1"
+	case "curl":
+		return "curl/7.68.0"
+	default:
+		return value
+	}
 }
 
 func mapValue(value any) map[string]any {

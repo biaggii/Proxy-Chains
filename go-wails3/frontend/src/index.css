@@ -133,6 +133,11 @@ button, input { font: inherit; }
 .application-toggle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
 .compact-setting-toggle { min-height: 31px; gap: 8px; font-size: 11px; }
 .compact-setting-toggle input { flex: 0 0 auto; }
+.fragment-settings-section { margin-top: 12px; padding-top: 11px; border-top: 1px solid #edf0f5; }
+.fragment-settings-heading { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.fragment-settings-heading strong { color: #344158; font-size: 12px; }
+.fragment-settings-heading span { color: #929caf; font-size: 10px; }
+.fragment-toggle-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; margin-bottom: 6px; }
 .advanced-network-settings { margin-top: 9px; border-top: 1px solid #edf0f5; padding-top: 8px; }
 .advanced-network-settings summary { color: #64748b; font-size: 11px; font-weight: 650; cursor: pointer; user-select: none; }
 .advanced-network-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; padding-top: 6px; }

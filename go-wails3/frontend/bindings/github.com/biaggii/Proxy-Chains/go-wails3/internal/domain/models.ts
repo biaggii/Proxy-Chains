@@ -11,6 +11,15 @@ export interface CoreSettings {
     "type": string;
     "executables": { [_ in string]?: string } | null;
     "logLevel": string;
+    "logToFile": boolean;
+    "defaultTlsFingerprint"?: string;
+    "defaultUserAgent"?: string;
+    "enableSingboxCache": boolean;
+    "bindInterface"?: string;
+    "sendThrough"?: string;
+    "xrayMuxConcurrency"?: number;
+    "xrayMuxXudpConcurrency"?: number;
+    "xrayMuxXudpProxyUDP443"?: string;
 }
 
 /**
@@ -37,6 +46,8 @@ export interface NetworkSettings {
     "xrayFragmentDelays"?: string[] | null;
     "xrayFragmentMaxSplit"?: number;
     "singboxMuxProtocol"?: string;
+    "hysteriaUpMbps"?: number;
+    "hysteriaDownMbps"?: number;
     "blockQUIC": boolean;
     "remoteDNSUrl": string;
     "bootstrapDNS": string;
@@ -102,6 +113,7 @@ export interface Settings {
     "baseListenPort": number;
     "core": CoreSettings;
     "network": NetworkSettings;
+    "updates": UpdateSettings;
     "autoStart": boolean;
     "runOnStartup": boolean;
     "minimizeOnStart": boolean;
@@ -156,6 +168,12 @@ export interface Transport {
     "network": string;
     "path"?: string;
     "host"?: string;
+}
+
+export interface UpdateSettings {
+    "updateViaProxy": boolean;
+    "selectedTargets": string[] | null;
+    "preReleaseTargets": string[] | null;
 }
 
 export interface Workspace {

@@ -401,6 +401,60 @@ func TestImportLegacyStateFilePersistsWithoutDeletingSource(t *testing.T) {
 	}
 }
 
+func TestNormalizeLoadedSettingsMigratesBootstrapDNSAndCoreDefaults(t *testing.T) {
+	w := domain.DefaultWorkspace()
+	w.Settings.Network.BootstrapDNS = "119.29.29.29"
+	w.Settings.Core.SendThrough = ""
+	w.Settings.Core.LogToFile = true
+	w.Settings.Core.DefaultTLSFingerprint = "chrome"
+	w.Settings.Core.LogLevel = "warning"
+	w.Settings.Core.XrayMuxConcurrency = 0
+	w.Settings.Core.XrayMuxXUDPConcurrency = 0
+	w.Settings.Core.XrayMuxXUDPProxyUDP443 = ""
+	w.Settings.Core.EnableSingboxCache = false
+	w.Settings.Network.HysteriaUpMbps = 0
+	w.Settings.Network.HysteriaDownMbps = 0
+	w.Settings.Network.EnableFragment = false
+	w.Settings.Network.EnableFinalFragment = false
+	if !normalizeLoadedSettings(&w) {
+		t.Fatal("expected legacy settings to be migrated")
+	}
+	if w.Settings.Network.BootstrapDNS != "1.1.1.1" {
+		t.Fatalf("legacy China bootstrap DNS was not replaced: %s", w.Settings.Network.BootstrapDNS)
+	}
+	if w.Settings.Core.SendThrough != "0.0.0.0" || w.Settings.Core.XrayMuxConcurrency != 8 || w.Settings.Core.XrayMuxXUDPConcurrency != 16 || w.Settings.Core.XrayMuxXUDPProxyUDP443 != "reject" || !w.Settings.Core.EnableSingboxCache {
+		t.Fatalf("legacy core defaults were not migrated: %+v", w.Settings.Core)
+	}
+	if w.Settings.Core.LogToFile || w.Settings.Core.DefaultTLSFingerprint != "" || w.Settings.Core.LogLevel != "error" {
+		t.Fatalf("legacy logging/TLS defaults were not migrated: %+v", w.Settings.Core)
+	}
+	if w.Settings.Network.HysteriaUpMbps != 100 || w.Settings.Network.HysteriaDownMbps != 100 {
+		t.Fatalf("legacy Hysteria bandwidth defaults were not migrated: %+v", w.Settings.Network)
+	}
+	if !w.Settings.Network.EnableFragment || !w.Settings.Network.EnableFinalFragment {
+		t.Fatalf("legacy fragment defaults were not enabled: %+v", w.Settings.Network)
+	}
+	if err := w.Validate(); err != nil {
+		t.Fatalf("migrated settings are invalid: %v", err)
+	}
+}
+
+func TestWorkspaceServiceMigratesChinaBootstrapDNSOnLoad(t *testing.T) {
+	w := domain.DefaultWorkspace()
+	w.Settings.Network.BootstrapDNS = "119.29.29.29"
+	store := &memoryStore{workspace: w}
+	service, err := NewWorkspaceServiceWithStore(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.GetWorkspace().Settings.Network.BootstrapDNS != "1.1.1.1" {
+		t.Fatalf("loaded workspace retained mainland China bootstrap DNS: %s", service.GetWorkspace().Settings.Network.BootstrapDNS)
+	}
+	if store.workspace.Settings.Network.BootstrapDNS != "1.1.1.1" {
+		t.Fatalf("migrated bootstrap DNS was not persisted: %s", store.workspace.Settings.Network.BootstrapDNS)
+	}
+}
+
 func TestImportLegacyStateFileDoesNotOverwriteNonEmptyWorkspace(t *testing.T) {
 	w := domain.DefaultWorkspace()
 	w.Nodes = []domain.Node{{ID: "existing", Name: "Existing", Protocol: domain.ProtocolSOCKS5, Server: "localhost", Port: 1080}}

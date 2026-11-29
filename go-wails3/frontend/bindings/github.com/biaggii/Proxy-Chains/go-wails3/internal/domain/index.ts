@@ -19,5 +19,6 @@ export type {
     TLSOptions,
     TUNBinding,
     Transport,
+    UpdateSettings,
     Workspace
 } from "./models.js";

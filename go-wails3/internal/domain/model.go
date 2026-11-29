@@ -119,9 +119,18 @@ type TUNBinding struct {
 }
 
 type CoreSettings struct {
-	Type       string            `json:"type"`
-	Executable map[string]string `json:"executables"`
-	LogLevel   string            `json:"logLevel"`
+	Type                   string            `json:"type"`
+	Executable             map[string]string `json:"executables"`
+	LogLevel               string            `json:"logLevel"`
+	LogToFile              bool              `json:"logToFile"`
+	DefaultTLSFingerprint  string            `json:"defaultTlsFingerprint,omitempty"`
+	DefaultUserAgent       string            `json:"defaultUserAgent,omitempty"`
+	EnableSingboxCache     bool              `json:"enableSingboxCache"`
+	BindInterface          string            `json:"bindInterface,omitempty"`
+	SendThrough            string            `json:"sendThrough,omitempty"`
+	XrayMuxConcurrency     int               `json:"xrayMuxConcurrency,omitempty"`
+	XrayMuxXUDPConcurrency int               `json:"xrayMuxXudpConcurrency,omitempty"`
+	XrayMuxXUDPProxyUDP443 string            `json:"xrayMuxXudpProxyUDP443,omitempty"`
 }
 
 type NetworkSettings struct {
@@ -138,10 +147,18 @@ type NetworkSettings struct {
 	XrayFragmentDelays   []string `json:"xrayFragmentDelays,omitempty"`
 	XrayFragmentMaxSplit int      `json:"xrayFragmentMaxSplit,omitempty"`
 	SingboxMuxProtocol   string   `json:"singboxMuxProtocol,omitempty"`
+	HysteriaUpMbps       int      `json:"hysteriaUpMbps,omitempty"`
+	HysteriaDownMbps     int      `json:"hysteriaDownMbps,omitempty"`
 	BlockQUIC            bool     `json:"blockQUIC"`
 	RemoteDNSURL         string   `json:"remoteDNSUrl"`
 	BootstrapDNS         string   `json:"bootstrapDNS"`
 	SpeedPingTestURL     string   `json:"speedPingTestUrl,omitempty"`
+}
+
+type UpdateSettings struct {
+	UpdateViaProxy    bool     `json:"updateViaProxy"`
+	SelectedTargets   []string `json:"selectedTargets"`
+	PreReleaseTargets []string `json:"preReleaseTargets"`
 }
 
 type Settings struct {
@@ -151,6 +168,7 @@ type Settings struct {
 	BaseListenPort              uint16          `json:"baseListenPort"`
 	Core                        CoreSettings    `json:"core"`
 	Network                     NetworkSettings `json:"network"`
+	Updates                     UpdateSettings  `json:"updates"`
 	AutoStart                   bool            `json:"autoStart"`
 	RunOnStartup                bool            `json:"runOnStartup"`
 	MinimizeOnStart             bool            `json:"minimizeOnStart"`
@@ -178,8 +196,9 @@ func DefaultWorkspace() Workspace {
 		Settings: Settings{
 			CustomNodesGroupName: "Customs",
 			BaseListenHost:       "127.0.0.1", BaseListenPort: 10800,
-			Core:        CoreSettings{Type: "sing-box", Executable: map[string]string{}, LogLevel: "warning"},
-			Network:     NetworkSettings{EnableUDP: true, EnableSniffing: true, BlockQUIC: true, SingboxMuxProtocol: "h2mux", RemoteDNSURL: "https://cloudflare-dns.com/dns-query", BootstrapDNS: "119.29.29.29", SpeedPingTestURL: "https://www.google.com/generate_204"},
+			Core:        CoreSettings{Type: "sing-box", Executable: map[string]string{}, LogLevel: "error", LogToFile: false, EnableSingboxCache: true, SendThrough: "0.0.0.0", XrayMuxConcurrency: 8, XrayMuxXUDPConcurrency: 16, XrayMuxXUDPProxyUDP443: "reject"},
+			Network:     NetworkSettings{EnableUDP: true, EnableSniffing: true, EnableFragment: true, EnableFinalFragment: true, BlockQUIC: true, SingboxMuxProtocol: "h2mux", HysteriaUpMbps: 100, HysteriaDownMbps: 100, RemoteDNSURL: "https://cloudflare-dns.com/dns-query", BootstrapDNS: "1.1.1.1", SpeedPingTestURL: "https://www.google.com/generate_204"},
+			Updates:     UpdateSettings{UpdateViaProxy: true, SelectedTargets: []string{"chainport", "xray", "mihomo", "sing-box", "geofiles"}, PreReleaseTargets: []string{}},
 			CloseToTray: true,
 		},
 	}
@@ -200,12 +219,18 @@ func (w Workspace) Validate() error {
 	if w.Settings.Core.Executable == nil {
 		return errors.New("core executable map must not be null")
 	}
+	if value := strings.TrimSpace(w.Settings.Core.SendThrough); value != "" && net.ParseIP(value) == nil {
+		return errors.New("SendThrough must be a valid local IP address")
+	}
 	dnsURL, err := url.Parse(w.Settings.Network.RemoteDNSURL)
 	if err != nil || !strings.EqualFold(dnsURL.Scheme, "https") || dnsURL.Host == "" || dnsURL.User != nil || dnsURL.Fragment != "" {
 		return errors.New("remote DNS must be an absolute HTTPS URL")
 	}
 	if net.ParseIP(strings.TrimSpace(w.Settings.Network.BootstrapDNS)) == nil {
 		return errors.New("bootstrap DNS must be an IP address to avoid DNS bootstrap loops")
+	}
+	if IsBlockedChinaBootstrapDNS(w.Settings.Network.BootstrapDNS) {
+		return errors.New("bootstrap DNS must not use a mainland China public DNS resolver; use a non-China resolver such as 1.1.1.1")
 	}
 	if net.ParseIP(w.Settings.BaseListenHost) == nil && !strings.EqualFold(w.Settings.BaseListenHost, "localhost") {
 		return errors.New("base listener host must be a valid IP address")
@@ -215,6 +240,22 @@ func (w Workspace) Validate() error {
 	}
 	if w.Settings.Network.SingboxMuxProtocol != "" && w.Settings.Network.SingboxMuxProtocol != "smux" && w.Settings.Network.SingboxMuxProtocol != "h2mux" && w.Settings.Network.SingboxMuxProtocol != "yamux" {
 		return fmt.Errorf("unsupported sing-box mux protocol %q", w.Settings.Network.SingboxMuxProtocol)
+	}
+	if w.Settings.Network.HysteriaUpMbps < 0 || w.Settings.Network.HysteriaDownMbps < 0 {
+		return errors.New("Hysteria bandwidth limits cannot be negative")
+	}
+	if w.Settings.Core.XrayMuxConcurrency < -1 || w.Settings.Core.XrayMuxConcurrency > 1024 || w.Settings.Core.XrayMuxXUDPConcurrency < -1 || w.Settings.Core.XrayMuxXUDPConcurrency > 1024 {
+		return errors.New("Xray Mux concurrency values must be between -1 and 1024")
+	}
+	if value := w.Settings.Core.XrayMuxXUDPProxyUDP443; value != "" && value != "reject" && value != "allow" && value != "skip" {
+		return fmt.Errorf("unsupported Xray Mux XUDP UDP 443 policy %q", value)
+	}
+	for _, target := range append(append([]string{}, w.Settings.Updates.SelectedTargets...), w.Settings.Updates.PreReleaseTargets...) {
+		switch target {
+		case "chainport", "xray", "mihomo", "sing-box", "geofiles":
+		default:
+			return fmt.Errorf("unsupported update target %q", target)
+		}
 	}
 	if w.Settings.Network.XrayFragmentMaxSplit < 0 || int64(w.Settings.Network.XrayFragmentMaxSplit) > 2147483647 {
 		return errors.New("Xray fragment max split must be between 0 and 2147483647")
@@ -383,6 +424,22 @@ func (w Workspace) Validate() error {
 		return fmt.Errorf("unsupported TUN binding kind %q", w.TUN.Kind)
 	}
 	return nil
+}
+
+// IsBlockedChinaBootstrapDNS prevents known mainland China public resolvers
+// from being selected as the IP bootstrap for remote DNS-over-HTTPS endpoints.
+func IsBlockedChinaBootstrapDNS(value string) bool {
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil {
+		return false
+	}
+	blocked := map[string]bool{
+		"119.29.29.29": true, "223.5.5.5": true, "223.6.6.6": true,
+		"114.114.114.114": true, "114.114.115.115": true,
+		"180.76.76.76": true, "180.184.1.1": true, "180.184.2.2": true,
+		"101.226.4.6": true, "218.30.118.6": true, "1.2.4.8": true, "210.2.4.8": true,
+	}
+	return blocked[ip.String()]
 }
 
 func isLoopbackHost(value string) bool {

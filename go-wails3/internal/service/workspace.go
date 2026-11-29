@@ -141,6 +141,11 @@ func NewWorkspaceServiceWithPickers(ctx context.Context, store WorkspaceStore, s
 	if err != nil {
 		return nil, err
 	}
+	if normalizeLoadedSettings(&state) {
+		if err := store.Save(ctx, state); err != nil {
+			return nil, fmt.Errorf("save migrated application settings: %w", err)
+		}
+	}
 	if err := state.Validate(); err != nil {
 		return nil, err
 	}
@@ -319,6 +324,18 @@ func (s *WorkspaceService) SwitchProfile(id string) (domain.Workspace, profiles.
 	if err != nil {
 		return domain.Workspace{}, profiles.State{}, err
 	}
+	if normalizeLoadedSettings(&workspace) {
+		if err := s.store.Save(context.Background(), workspace); err != nil {
+			rollbackWorkspace, rollbackErr := manager.Switch(previousProfileID)
+			if rollbackErr == nil {
+				s.state = rollbackWorkspace
+			}
+			if rollbackErr != nil {
+				return domain.Workspace{}, profiles.State{}, fmt.Errorf("save migrated settings: %v; profile rollback failed: %w", err, rollbackErr)
+			}
+			return domain.Workspace{}, profiles.State{}, fmt.Errorf("save migrated settings: %w", err)
+		}
+	}
 	if workspace.Settings.RunOnStartup != previousStartup {
 		if err := autostart.SetEnabled(workspace.Settings.RunOnStartup); err != nil {
 			rollbackWorkspace, rollbackErr := manager.Switch(previousProfileID)
@@ -376,6 +393,77 @@ func profileRuntimeDir(root string, settings domain.Settings) string {
 		return settings.ConfigOutputDir
 	}
 	return filepath.Join(root, "runtime")
+}
+
+// normalizeLoadedSettings migrates defaults introduced after the initial
+// workspace schema without overwriting explicitly configured non-defaults.
+func normalizeLoadedSettings(workspace *domain.Workspace) bool {
+	changed := false
+	settings := &workspace.Settings
+	legacyCoreSettings := settings.Core.SendThrough == "" && settings.Core.XrayMuxConcurrency == 0 && settings.Core.XrayMuxXUDPConcurrency == 0 && settings.Core.XrayMuxXUDPProxyUDP443 == ""
+	if legacyCoreSettings {
+		if settings.Core.LogToFile {
+			settings.Core.LogToFile = false
+			changed = true
+		}
+		if settings.Core.DefaultTLSFingerprint == "chrome" {
+			settings.Core.DefaultTLSFingerprint = ""
+			changed = true
+		}
+		if settings.Core.LogLevel == "warning" {
+			settings.Core.LogLevel = "error"
+			changed = true
+		}
+		if !settings.Network.EnableFragment {
+			settings.Network.EnableFragment = true
+			changed = true
+		}
+		if !settings.Network.EnableFinalFragment {
+			settings.Network.EnableFinalFragment = true
+			changed = true
+		}
+	}
+	if settings.Network.BootstrapDNS == "" || domain.IsBlockedChinaBootstrapDNS(settings.Network.BootstrapDNS) {
+		settings.Network.BootstrapDNS = "1.1.1.1"
+		changed = true
+	}
+	if settings.Core.LogLevel == "" {
+		settings.Core.LogLevel = "error"
+		changed = true
+	}
+	if settings.Core.SendThrough == "" {
+		settings.Core.SendThrough = "0.0.0.0"
+		changed = true
+	}
+	if settings.Core.XrayMuxConcurrency == 0 {
+		settings.Core.XrayMuxConcurrency = 8
+		changed = true
+	}
+	if settings.Core.XrayMuxXUDPConcurrency == 0 {
+		settings.Core.XrayMuxXUDPConcurrency = 16
+		changed = true
+	}
+	if settings.Core.XrayMuxXUDPProxyUDP443 == "" {
+		settings.Core.XrayMuxXUDPProxyUDP443 = "reject"
+		changed = true
+	}
+	if legacyCoreSettings && !settings.Core.EnableSingboxCache {
+		settings.Core.EnableSingboxCache = true
+		changed = true
+	}
+	if settings.Network.HysteriaUpMbps == 0 {
+		settings.Network.HysteriaUpMbps = 100
+		changed = true
+	}
+	if settings.Network.HysteriaDownMbps == 0 {
+		settings.Network.HysteriaDownMbps = 100
+		changed = true
+	}
+	if settings.Updates.SelectedTargets == nil {
+		settings.Updates = domain.UpdateSettings{UpdateViaProxy: true, SelectedTargets: []string{"chainport", "xray", "mihomo", "sing-box", "geofiles"}}
+		changed = true
+	}
+	return changed
 }
 
 func (s *WorkspaceService) UpdateSettings(settings domain.Settings) (domain.Workspace, error) {
@@ -562,6 +650,7 @@ func (s *WorkspaceService) StartCore() (startErr error) {
 	workspace := cloneWorkspace(s.state)
 	configDir := s.configDir
 	s.mu.RUnlock()
+	workspace.Settings.ConfigOutputDir = configDir
 	if s.supervisor == nil {
 		return errors.New("core process supervisor is unavailable")
 	}

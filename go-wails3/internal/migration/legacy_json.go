@@ -501,8 +501,13 @@ func ImportLegacyState(ctx context.Context, data []byte, secrets security.Secret
 		XrayFragmentPackets: stringField(legacy, "xray_fragment_packets"), XrayFragmentLengths: stringSliceField(legacy, "xray_fragment_lengths"),
 		XrayFragmentDelays: stringSliceField(legacy, "xray_fragment_delays"), XrayFragmentMaxSplit: intField(legacy, "xray_fragment_max_split"),
 		SingboxMuxProtocol: defaultString(stringField(legacy, "singbox_mux_protocol"), "h2mux"), BlockQUIC: boolField(legacy, "block_quic", true),
-		RemoteDNSURL: defaultString(stringField(legacy, "remote_dns_url"), "https://cloudflare-dns.com/dns-query"),
-		BootstrapDNS: defaultString(stringField(legacy, "bootstrap_dns"), "119.29.29.29"),
+		RemoteDNSURL:   defaultString(stringField(legacy, "remote_dns_url"), "https://cloudflare-dns.com/dns-query"),
+		BootstrapDNS:   defaultString(stringField(legacy, "bootstrap_dns"), "1.1.1.1"),
+		HysteriaUpMbps: 100, HysteriaDownMbps: 100,
+	}
+	if domain.IsBlockedChinaBootstrapDNS(workspace.Settings.Network.BootstrapDNS) {
+		workspace.Settings.Network.BootstrapDNS = "1.1.1.1"
+		report.Warnings = append(report.Warnings, "Replaced a mainland China bootstrap DNS resolver with Cloudflare 1.1.1.1.")
 	}
 	workspace.Settings.AutoStart = boolField(legacy, "auto_start_core", false)
 	workspace.Settings.RunOnStartup = boolField(legacy, "run_on_startup", false)
